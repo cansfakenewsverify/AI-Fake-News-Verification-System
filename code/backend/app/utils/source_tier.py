@@ -113,8 +113,11 @@ def _title_tier(title: str) -> int:
 
 
 def tier_of(url: str, title: str = "", meta: Optional[Dict[str, Any]] = None,
-            offline: bool = False) -> int:
-    """回傳來源等級 1 / 2 / 3。offline=True 時保證不做任何網路 I/O。"""
+            offline: bool = False, trust_title: bool = True) -> int:
+    """
+    回傳來源等級 1 / 2 / 3。offline=True 時保證不做任何網路 I/O。
+    trust_title=False（標題是 AI 寫的，可能被提示注入）時不以標題升 Tier 2（安全審計 V-02）。
+    """
     host = _host_of(url)
     if not host:
         return 3
@@ -130,7 +133,7 @@ def tier_of(url: str, title: str = "", meta: Optional[Dict[str, Any]] = None,
             return 1
         article_id = (meta or {}).get("article_id") or cofacts_article_id(url)
         return 1 if article_id and cofacts_has_verdict(article_id) else 3
-    return _title_tier(title)
+    return _title_tier(title) if trust_title else 3
 
 
 def _normalize(source: Any) -> Dict[str, Any]:
@@ -145,15 +148,27 @@ def _with_tier(item: Dict[str, Any], tier: int) -> Dict[str, Any]:
     return item
 
 
-async def grade_sources(sources: Optional[List[Any]]
+# AI 自帶的這些欄位會讓來源跳過查證直接升級（例如 Cofacts 網址附 verdict=RUMOR 就當 Tier 1）；
+# 只有伺服器自己抓到的資料（RSS、Cofacts API）才能帶，AI 給的一律拿掉（安全審計 V-02）
+UNTRUSTED_SOURCE_KEYS = ("verdict", "article_id", "tier", "tier_label")
+
+
+async def grade_sources(sources: Optional[List[Any]], untrusted: bool = False
                         ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]:
     """
+    untrusted=True：來源是 AI 產生的（內容受使用者貼的文字或被爬的網頁影響，可能被提示注入）。
+    → 拿掉 UNTRUSTED_SOURCE_KEYS、標題不能升 Tier 2、Cofacts 一律實際查一次。
+
     分級一組來源 → (tiered: Tier 1/2, related: Tier 3, tier_ms)。
     Cofacts 來源並行查詢（to_thread + gather），整組總逾時 5 s；
     逾時當下已完成的查詢照常採用，只有尚未完成者視為 Tier 3。
     """
     start = time.perf_counter()
     items = [_normalize(s) for s in (sources or [])]
+    if untrusted:
+        for item in items:
+            for key in UNTRUSTED_SOURCE_KEYS:
+                item.pop(key, None)
     tiers: List[Optional[int]] = []
     pending: Dict[int, str] = {}  # index -> article id
 
@@ -169,7 +184,8 @@ async def grade_sources(sources: Optional[List[Any]]
                 pending[idx] = aid
                 tiers.append(None)
                 continue
-        tiers.append(tier_of(url, title, meta=item, offline=not is_cofacts))
+        tiers.append(tier_of(url, title, meta=item, offline=not is_cofacts,
+                             trust_title=not untrusted))
 
     if pending:
         indices = list(pending.keys())

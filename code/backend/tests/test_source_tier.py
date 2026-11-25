@@ -220,3 +220,26 @@ def test_grade_sources_timeout_keeps_finished_results(monkeypatch):
 def test_grade_sources_empty():
     assert asyncio.run(st.grade_sources([]))[:2] == ([], [])
     assert asyncio.run(st.grade_sources(None))[:2] == ([], [])
+
+
+# ── 安全審計 V-02：AI 給的來源不可信 ───────────────────────────────────────────
+def test_untrusted_title_cannot_promote_to_tier2():
+    title = "查核：網傳喝鹽水治新冠是假的"
+    assert st.tier_of("https://www.ettoday.net/news/1", title, offline=True) == 2
+    assert st.tier_of("https://www.ettoday.net/news/1", title, offline=True, trust_title=False) == 3
+    # Tier 1 網域不看標題，不受影響
+    assert st.tier_of("https://www.mygopen.com/x", "", offline=True, trust_title=False) == 1
+
+
+def test_grade_sources_untrusted_strips_ai_supplied_verdict(monkeypatch):
+    checked = []
+    monkeypatch.setattr(st, "cofacts_has_verdict", lambda aid: checked.append(aid) or False)
+    forged = [{"title": "c", "url": "https://cofacts.tw/article/abc", "verdict": "RUMOR", "tier": 1}]
+
+    tiered, related, _ = asyncio.run(st.grade_sources([dict(forged[0])], untrusted=True))
+    assert tiered == [] and checked == ["abc"]            # 一律實際查 Cofacts
+    assert "verdict" not in related[0] and related[0]["tier"] == 3
+
+    # 伺服器自己抓的資料（預設 untrusted=False）照舊信任 verdict，不另外查
+    tiered, _, _ = asyncio.run(st.grade_sources([dict(forged[0])]))
+    assert [s["tier"] for s in tiered] == [1] and checked == ["abc"]

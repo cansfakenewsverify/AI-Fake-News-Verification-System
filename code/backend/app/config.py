@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     CLAIM_PROTOTYPES_FILE: str = "claim_prototypes.npz"
     # embedding 算不出向量時改用關鍵字＋AI 比對查核資料（票 B-48）；出問題時設 false 就回到只有 AI 判讀
     KEYWORD_FALLBACK_ENABLED: bool = True
+    # 安全審計 V-02（2026-11）：AI 判 SAFE 時，AI 自己引用的來源（例如任一 *.gov.tw 網頁）不算「已證實」，
+    # 不給綠燈、不寫成 verified（不參與語意比對）。提示注入可以讓 AI 回 SAFE 並附上真的存在的官方網頁。
+    # 綠燈只留給查核機構規則列（rule／gold）與管理者覆寫。設 false = 回到舊行為。
+    AI_SAFE_REQUIRES_FACTCHECK: bool = True
     # 備援比對用學校的本地模型：免費、不計額度（2026-11-04 題組比較：gemma 抽關鍵字約 1.5 秒；
     # gpt-oss 判斷同一則約 5 秒，負例 5 輪都沒配錯，gpt-5.6-luna 約 12 秒且把反駁句配成謠言）
     KEYWORD_EXTRACT_MODEL: str = "gemma-4-26b-a4b-it"

@@ -173,7 +173,20 @@ def _verification_status(
         return "unverified"
     if label_source in DETERMINISTIC_LABEL_SOURCES:
         return "rule"
+    if _ai_safe_needs_factcheck(label_source, risk_type):
+        return "unverified"
     return "verified" if tiered else "unverified"
+
+
+def _ai_safe_needs_factcheck(label_source: str, risk_type: str) -> bool:
+    """
+    安全審計 V-02：AI 判 SAFE 的結果，AI 自己引用的來源不算證實（AI_SAFE_REQUIRES_FACTCHECK）。
+    Tier 1 只看網域，只能證明「這個網址存在」，不能證明該頁支持 AI 的判定；提示注入可以讓 AI
+    回 SAFE 並附上真的存在的官方網頁，騙到綠燈。快取命中的舊列也經這裡，一起改成黃燈。
+    """
+    return (bool(settings.AI_SAFE_REQUIRES_FACTCHECK)
+            and label_source not in DETERMINISTIC_LABEL_SOURCES
+            and str(risk_type or "").upper() == "SAFE")
 
 
 def _build_result(
@@ -199,6 +212,12 @@ def _build_result(
         tiered, related = [], []
 
     label_source = label_source or "ai"
+    if tiered and _ai_safe_needs_factcheck(label_source, _safe_str(ai_analysis.get("risk_type")) or "SAFE"):
+        # 安全審計 V-02：AI 判 SAFE 時引用的網頁沒有對這則訊息做出判定，不算查核來源 →
+        # 改列「相關討論（未查證）」，避免出現「列出查核機構卻顯示尚無查核機構證實」的矛盾畫面
+        demoted = [{**_plain_source(s), "tier": 3, "tier_label": TIER_LABELS[3]} for s in tiered]
+        related = demoted + related
+        tiered = []
     status = _verification_status(label_source, tiered, ai_analysis, ai_unavailable)
     source_tier = min((s["tier"] for s in tiered), default=None)
 
@@ -747,7 +766,10 @@ async def process_analysis_task_async(
                 source_url=url,
                 label_source="ai",
                 # AI 判「無法查證」的列只供一模一樣的文字命中，不參與語意比對、不上知識庫頁（票 B-43）
-                verified=False if _safe_str(graded_ai.get("risk_type")).upper() == "UNVERIFIABLE" else None,
+                # AI 判 SAFE 的列也不寫成 verified（安全審計 V-02）：不會被別人的改寫句語意命中、不上知識庫頁
+                verified=(False if (_safe_str(graded_ai.get("risk_type")).upper() == "UNVERIFIABLE"
+                                    or _ai_safe_needs_factcheck("ai", _safe_str(graded_ai.get("risk_type"))))
+                          else None),
                 origin=origin,
                 last_result_id=task_id,
                 related_discussions=related,
@@ -786,7 +808,8 @@ async def _finish_ai(
                 # 驗證不了 = 未驗證：整批丟棄，不讓可能的幻覺連結算作證實或寫進 KB
                 logger.warning("URL validation error, dropping %d unvalidated sources: %s", len(sources), e)
                 sources = []
-        tiered, related, tier_ms = await grade_sources(sources)
+        # AI 給的來源不可信（可能被提示注入）：不採用 AI 自帶的判定欄位與標題（安全審計 V-02）
+        tiered, related, tier_ms = await grade_sources(sources, untrusted=True)
         ai_result["sources"] = tiered
 
     evidence = evidence_mod.assess(
