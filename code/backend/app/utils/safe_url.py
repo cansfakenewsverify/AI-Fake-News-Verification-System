@@ -332,8 +332,8 @@ def _pinned_request(method: str, target: CheckedURL, headers: Dict[str, str], ti
     for ip in target.ips[:MAX_IPS_TRIED]:
         try:
             return _pinned_request_to(method, target, ip, headers, timeout)
-        except requests.exceptions.ConnectTimeout:
-            raise
+        except (requests.exceptions.ConnectTimeout, requests.exceptions.SSLError):
+            raise       # 逾時會吃掉牆鐘、憑證錯誤換 IP 也一樣：都不改試
         except requests.exceptions.ConnectionError as e:
             last_error = e
     raise last_error if last_error else SafeFetchError("dns_no_address")
@@ -360,6 +360,27 @@ def _pinned_request_to(method: str, target: CheckedURL, ip: str, headers: Dict[s
         raise
     resp._owner_session = session               # _close_quietly 會一起關
     return resp
+
+
+def _redirect_target(base: str, location: str) -> str:
+    """
+    轉址目標正規化（照 requests 自己跟隨轉址時的做法）：
+    1. requests 把 Location 標頭當 latin-1 解碼；伺服器送的多半是 UTF-8 → 先還原（get_redirect_target 同規則），
+       否則中文路徑會被編碼兩次、默默抓錯網址。
+    2. 相對網址對 base 展開，再交給 requests 的 prepare：路徑裡的空白、中文百分比編碼，中文網域轉 punycode。
+    結果仍會由下一跳的 check_url_target／_parse_strict 完整檢查（反斜線、帳密、私網位址照樣擋）。
+    prepare 失敗 → BlockedURL。
+    """
+    loc = location.strip()
+    try:
+        loc = loc.encode("latin1").decode("utf8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    joined = urljoin(base, loc)
+    try:
+        return requests.Request("GET", joined).prepare().url
+    except Exception:
+        raise BlockedURL("invalid_redirect")
 
 
 def safe_get(
@@ -424,9 +445,7 @@ def safe_get(
             if resp.status_code in REDIRECT_STATUSES and location:
                 if hop >= MAX_REDIRECTS:
                     raise TooManyRedirects("too_many_redirects")
-                # 轉址目標常帶空白或沒編碼的中文（伺服器照 latin-1 回 UTF-8 也會出現 \x85、\xa0）：
-                # 先照 requests 的規則編碼再交給 _parse_strict 檢查（編碼後反斜線變 %5C，不會繞過檢查）
-                current = urljoin(target.url, requests.utils.requote_uri(location.strip()))
+                current = _redirect_target(target.url, location)
                 if resp.status_code == 303 and method != "HEAD":
                     method = "GET"
                 continue

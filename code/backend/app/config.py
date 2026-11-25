@@ -78,7 +78,8 @@ class Settings(BaseSettings):
     # ── 公開站台 / 品牌（spec §7.11）──────────────────────────
     PUBLIC_BASE_URL: str = ""           # 對外網址（分享連結、OG、Threads 回覆用），例：https://xxx.vercel.app
     ADMIN_TOKEN: str = ""               # 管理端點用的 token；空字串 = 管理功能停用
-    ADMIN_AUTH_FAIL_LIMIT: int = 10     # 同一來源 10 分鐘內管理 token 最多錯幾次（429）；0 = 不限（安全審計 V-05）
+    # 管理 token 10 分鐘內最多錯幾次（429；安全審計 V-05）：同一用戶端 IP、同一代理段各算，全站合計上限是 ×10。0 = 不限
+    ADMIN_AUTH_FAIL_LIMIT: int = 10
     BRAND_NAME: str = "全民查證公社"
     CONTACT_EMAIL: str = ""             # 隱私政策 / 資料刪除頁的聯絡信箱
 

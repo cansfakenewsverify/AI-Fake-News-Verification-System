@@ -107,10 +107,15 @@ def client_ip(request: Request) -> str:
         raw = chain[-hops] if len(chain) >= hops else chain[0]
     else:
         raw = chain[0]
+    return normalize_ip(raw)
+
+
+def normalize_ip(raw: str) -> str:
+    """分桶用的 IP：格式不對 → UNKNOWN_CLIENT；IPv4-mapped 還原成 IPv4；IPv6 以 /64 為單位。"""
     if not raw:
         return UNKNOWN_CLIENT
     try:
-        ip = ipaddress.ip_address(raw)
+        ip = ipaddress.ip_address(raw.strip())
     except ValueError:
         return UNKNOWN_CLIENT
     if ip.version == 6:

@@ -748,10 +748,37 @@ def test_pinned_request_tries_next_checked_ip_when_first_refuses(monkeypatch):
 
 def test_redirect_location_with_spaces_is_encoded_not_rejected(monkeypatch, calls):
     _public_dns(monkeypatch)
-    calls.responses.append(_FakeResp(302, {"Location": "/新聞 頁面\xa0x"}))
+    # requests 給的 Location 是把 UTF-8 位元組當 latin-1 解碼的字串（第二輪驗收：不能再編碼一次）
+    wire = "/新聞/中文 頁".encode("utf-8").decode("latin-1")
+    calls.responses.append(_FakeResp(302, {"Location": wire}))
     resp = su.safe_get("https://www.example.com/r")
-    assert resp.url == "https://www.example.com/%E6%96%B0%E8%81%9E%20%E9%A0%81%E9%9D%A2%C2%A0x"
+    assert resp.url == "https://www.example.com/%E6%96%B0%E8%81%9E/%E4%B8%AD%E6%96%87%20%E9%A0%81"
     # 編碼後的反斜線轉址仍被擋
     calls.responses.append(_FakeResp(302, {"Location": "http://127.0.0.1:10000\\@www.example.com/"}))
     with pytest.raises(su.BlockedURL):
         su.safe_get("https://www.example.com/r2")
+
+
+def test_redirect_to_idn_host_becomes_punycode(monkeypatch, calls):
+    monkeypatch.setattr(su.socket, "getaddrinfo", _fake_getaddrinfo(
+        {"www.example.com": ["93.184.216.34"], "xn--fsqu00a.tw": ["93.184.216.35"]}))
+    wire = "http://例子.tw/路".encode("utf-8").decode("latin-1")
+    calls.responses.append(_FakeResp(301, {"Location": wire}))
+    resp = su.safe_get("https://www.example.com/r")
+    assert resp.url == "http://xn--fsqu00a.tw/%E8%B7%AF"
+    assert calls.kwargs[1]["ip"] == "93.184.216.35"
+
+
+def test_ssl_error_is_not_retried_on_other_ips(monkeypatch):
+    tried = []
+
+    def fake_session_request(self, method, url, **kwargs):
+        tried.append(url)
+        raise requests.exceptions.SSLError("bad cert")
+
+    monkeypatch.setattr(su.requests.Session, "request", fake_session_request)
+    target = su.CheckedURL("https://www.example.com/", "https", "www.example.com", 443,
+                           ("93.184.216.34", "93.184.216.35"))
+    with pytest.raises(requests.exceptions.SSLError):
+        su._pinned_request("GET", target, {}, (3, 3))
+    assert len(tried) == 1

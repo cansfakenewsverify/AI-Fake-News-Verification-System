@@ -3,7 +3,8 @@
 
 - 標頭 X-Admin-Token 與 settings.ADMIN_TOKEN 以 hmac.compare_digest 比對（固定時間）。
 - ADMIN_TOKEN 為空字串 → 403 {"code": "admin_disabled"}（避免忘記設定而全開）。
-- 缺少或錯誤 → 401 {"code": "unauthorized"}；同一來源 10 分鐘內錯超過 ADMIN_AUTH_FAIL_LIMIT 次 → 429。
+- 缺少或錯誤 → 401 {"code": "unauthorized"}；10 分鐘內同一用戶端 IP、同一代理段各錯超過 ADMIN_AUTH_FAIL_LIMIT 次，
+  或全站合計錯超過 ×10 次 → 429（見 _record_failure）。
 - token 本體不寫進 log、也不出現在回應。
 
 用法：Depends(require_admin)（router 層或單一端點）。錯誤格式 {detail, code} 由 main.py
@@ -39,7 +40,7 @@ def require_admin(request: Request, x_admin_token: Optional[str] = Header(defaul
 
 def check_admin_token(x_admin_token: Optional[str], request: Optional[Request] = None) -> None:
     """
-    驗證管理 token。錯誤時記一次失敗；同一來源 10 分鐘內錯超過 ADMIN_AUTH_FAIL_LIMIT 次 → 429
+    驗證管理 token。錯誤時記一次失敗；超過 _record_failure 的任一上限 → 429
     （安全審計 V-05：原本可以無限猜）。正確的 token 永遠放行、不受失敗次數影響。
     """
     expected = (settings.ADMIN_TOKEN or "").strip()
@@ -57,24 +58,51 @@ def check_admin_token(x_admin_token: Optional[str], request: Optional[Request] =
     raise AdminAuthError(401, MSG_UNAUTHORIZED, "unauthorized")
 
 
+# 管理失敗專用的計數器，不和公開端點的限速共用（安全審計 V-05 第二輪驗收）：
+# 共用的 limiter 在 key 塞滿時會整個清空，攻擊者打公開端點、每次換 IP 就能把失敗紀錄洗掉。
+# - _fail_limiter：client／edge 兩種桶；就算被塞滿清空，總量仍由 _total_limiter 守住
+# - _total_limiter：只有一個 key（全站共用），永遠到不了 max_keys，不會被清空
+_fail_limiter = None
+_total_limiter = None
+
+
+def _limiters():
+    global _fail_limiter, _total_limiter
+    if _fail_limiter is None:
+        from app.utils.rate_limit import SlidingWindowLimiter
+
+        _fail_limiter = SlidingWindowLimiter()
+        _total_limiter = SlidingWindowLimiter(max_keys=4)
+    return _fail_limiter, _total_limiter
+
+
+def reset_failure_counters() -> None:
+    """測試用：清掉管理失敗紀錄。"""
+    fail, total = _limiters()
+    fail.reset()
+    total.reset()
+
+
 def _record_failure(request: Request, limit: int) -> int:
     """
     記一次失敗並回傳要等幾秒（0 = 還沒超過）。三個桶都要計：
-    - client_ip（受 TRUSTED_PROXY_HOPS 影響；預設取最左段，可偽造）
-    - 離伺服器最近的那段（X-Forwarded-For 最右段，沒有就是連線來源）：用戶端改不到，換假 IP 繞不過
-    - 全站共用一桶（limit × 10）：就算以上都被繞過，總猜測次數仍有上限
+    - client：client_ip（受 TRUSTED_PROXY_HOPS 影響；預設取最左段，可偽造）
+    - edge：X-Forwarded-For 最右段（沒有就是連線來源），正規化成 IP（IPv6 以 /64 歸桶）：用戶端改不到
+    - total：全站共用一桶（limit × 10），獨立計數器、不會被清空：就算以上都被繞過，10 分鐘內總猜測次數仍有上限
     正確的 token 不經過這裡，所以全站桶滿了也不會把管理者鎖在外面。
     """
-    from app.utils.rate_limit import client_ip, forwarded_chain, limiter
+    from app.utils.rate_limit import client_ip, forwarded_chain, normalize_ip
 
     chain = forwarded_chain(request)
-    edge = chain[-1] if chain else (request.client.host if request.client else "unknown")
-    buckets = (
-        (f"admin_fail:client:{client_ip(request)}", limit),
-        (f"admin_fail:edge:{edge[:64]}", limit),
-        ("admin_fail:all", limit * 10),
+    edge = normalize_ip(chain[-1] if chain else (request.client.host if request.client else ""))
+    fail, total = _limiters()
+    window = [(limit, FAIL_WINDOW_SECONDS)]
+    waits = (
+        fail.check(f"client:{client_ip(request)}", window),
+        fail.check(f"edge:{edge}", window),
+        total.check("all", [(limit * 10, FAIL_WINDOW_SECONDS)]),
     )
-    return max(limiter.check(key, [(n, FAIL_WINDOW_SECONDS)]) for key, n in buckets)
+    return max(waits)
 
 
 def warn_if_admin_token_weak() -> None:

@@ -326,7 +326,7 @@ code/backend/
 │   ├── supabase_keepalive.py   Supabase pg_cron 每 5 分鐘呼叫 Render /health（不加參數只看狀態；--apply 建立、--remove 刪除）
 │   ├── test_threads_bot.py     機器人乾跑／--live／--reset-sim／--poll
 │   └── threads_sim_mentions.example.json、threads_sim_seed.json   模擬模式的範例 mentions 與 gold 種子
-├── tests/                      ★pytest **1,063 個**離線測試（零 AI 點數，CI 每次 push 跑）＋ test_pg_store.py **34 個** Postgres
+├── tests/                      ★pytest **1,067 個**離線測試（零 AI 點數，CI 每次 push 跑）＋ test_pg_store.py **34 個** Postgres
 │                                契約測試（要 RUN_PG_TESTS=1，平常略過）；conftest.py 預設關閉上線護欄。
 │                                test_marking_rules 守第 9 節；test_verdict／test_ai_service_contract 守燈號與 fallback 契約
 ├── data/
@@ -417,7 +417,7 @@ curl.exe -s https://fakenewsverify.vercel.app/api/health
 # ── 後端：以下都先 cd code\backend ──
 .\venv\Scripts\python -m pip install -r requirements.txt
 .\venv\Scripts\python -m uvicorn app.main:app --reload --port 8000    # API 文件 http://localhost:8000/docs（正式站 EXPOSE_API_DOCS=false 不公開）
-.\venv\Scripts\python -m pytest tests -q                              # 1,063 個，離線、零點數
+.\venv\Scripts\python -m pytest tests -q                              # 1,067 個，離線、零點數
 .\venv\Scripts\python scripts\check_db.py                             # 本機知識庫／熱門的資料分佈（唯讀）
 .\venv\Scripts\python scripts\test_ai_provider.py --provider cgu      # 低成本測 AI＋embedding（各一次呼叫）
 .\venv\Scripts\python scripts\evaluate.py --report-only               # 只重算評測報告（不呼叫 AI、零點數）
@@ -834,7 +834,7 @@ GitHub Actions factcheck-sync（每天兩次）／weekly-eval（每週日）→ 
   AI 模型 `CGU_MODEL`／`CGU_FALLBACK_MODEL` 與每週評測的 `WEEKLY_EVAL_MAX_USD`／`WEEKLY_EVAL_RESERVE_USD` 也寫在 `render.yaml`。
 - **雲端刻意關閉**：`ENABLE_SCHEDULER=false`、`USE_WEB_SEARCH=false`、`EXPOSE_API_DOCS=false`（/docs、/redoc、/openapi.json 回 404）。
 - **安全設定（2026-11 安全審計）**：`TRUSTED_PROXY_HOPS`（限速取 X-Forwarded-For 從右邊數第 N 段；0 = 最左段，可偽造）、
-  `ADMIN_AUTH_FAIL_LIMIT`（同一來源 10 分鐘內管理 token 最多錯 10 次）、`AI_SAFE_REQUIRES_FACTCHECK`（第 9 節 ④）。
+  `ADMIN_AUTH_FAIL_LIMIT`（管理 token 10 分鐘內同一用戶端 IP、同一代理段各最多錯 10 次，全站合計 100 次；獨立計數器，不會被公開端點的流量洗掉；正確 token 永遠放行）、`AI_SAFE_REQUIRES_FACTCHECK`（第 9 節 ④）。
   分享網址只用 `PUBLIC_BASE_URL`，沒設時退用請求本身的網址、不採用 X-Forwarded-Host。前端安全標頭在 `code/frontend/vercel.json`
   （CSP 以雜湊允許 index.html 的主題 script；改那段 script 要更新雜湊，`src/lib/vercelHeaders.test.js` 會擋）。
 - **Threads 機器人在雲端執行**（`THREADS_MODE=live`、每 30 秒檢查；狀態在 Supabase，見第 11 節）。Render 免費主機靠
