@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     
     # 應用基本設定
     APP_NAME: str = "Fact Check System"
+    # /docs、/redoc、/openapi.json 是否公開（安全審計 V-08）；正式站 render.yaml 設 false
+    EXPOSE_API_DOCS: bool = True
     
     # AI API Keys（請在 .env 設定，勿寫入程式碼）
     # 學校 myai168 中繼閘道：同一把開發者金鑰可呼叫 OpenAI / Claude 等多個中繼。
