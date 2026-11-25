@@ -69,6 +69,8 @@ async def lifespan(app: FastAPI):
 
     from app.utils.share import warn_if_public_base_url_missing
     warn_if_public_base_url_missing()
+    from app.utils.admin_auth import warn_if_admin_token_weak
+    warn_if_admin_token_weak()
 
     # 上線護欄：先讀一次今日 AI 次數，/health 的 daily_ai_calls 才有數字（讀不到只記 log，不擋啟動）
     if ai_budget.enabled:

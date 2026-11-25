@@ -6,8 +6,9 @@
 - 兩個視窗都沒超過才放行：每分鐘 RATE_LIMIT_PER_MINUTE、每小時 RATE_LIMIT_PER_HOUR；設 0 = 關閉該視窗。
   預設值刻意寬鬆：同一間教室／校園 Wi-Fi 的所有人對外是同一個 IP。
 - 被擋下的請求不計入視窗（一直重試不會把自己鎖得更久）。
-- 用戶端 IP 取 X-Forwarded-For 最左邊（Vercel 代理會填真實 IP，Render 再往後附加）。
-  直接打 Render 網址的人可以偽造這個標頭來躲每 IP 限制，但躲不掉每日總上限。
+- 用戶端 IP 預設取 X-Forwarded-For 最左邊（Vercel 代理會填真實 IP，Render 再往後附加）。
+  直接打 Render 網址的人可以偽造這個標頭來躲每 IP 限制，並用光全站共用的每日上限（安全審計 V-04）；
+  設 TRUSTED_PROXY_HOPS 後改取「從右邊數第 N 段」，見 client_ip。
 """
 import ipaddress
 import logging
@@ -84,16 +85,34 @@ class SlidingWindowLimiter:
 limiter = SlidingWindowLimiter()
 
 
+def forwarded_chain(request: Request) -> list:
+    """X-Forwarded-For 拆成清單（左 = 最早，右 = 離伺服器最近）；空白段去掉。"""
+    raw = request.headers.get("x-forwarded-for") or ""
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
 def client_ip(request: Request) -> str:
-    """限速用的用戶端識別：X-Forwarded-For 最左邊，沒有就用連線來源；IPv6 以 /64 為單位。"""
-    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    raw = forwarded or (request.client.host if request.client else "")
+    """
+    限速用的用戶端識別；IPv6 以 /64 為單位。
+    TRUSTED_PROXY_HOPS=0：取 X-Forwarded-For 最左邊（舊行為，可被偽造）。
+    TRUSTED_PROXY_HOPS=N：取從右邊數第 N 段（自己的代理寫的，用戶端改不到）；段數不夠時取最左邊那段
+    （此時整串都是代理自己寫的）。沒有標頭就用連線來源。
+    格式不是 IP 的值一律歸到同一桶 UNKNOWN_CLIENT：不能拿亂填的字串換桶（安全審計 V-04）。
+    """
+    chain = forwarded_chain(request)
+    hops = max(0, int(getattr(settings, "TRUSTED_PROXY_HOPS", 0) or 0))
+    if not chain:
+        raw = request.client.host if request.client else ""
+    elif hops:
+        raw = chain[-hops] if len(chain) >= hops else chain[0]
+    else:
+        raw = chain[0]
     if not raw:
         return UNKNOWN_CLIENT
     try:
         ip = ipaddress.ip_address(raw)
     except ValueError:
-        return raw[:64]
+        return UNKNOWN_CLIENT
     if ip.version == 6:
         if ip.ipv4_mapped is not None:
             return str(ip.ipv4_mapped)

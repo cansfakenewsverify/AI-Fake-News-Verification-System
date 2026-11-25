@@ -265,3 +265,36 @@ def test_override_without_kb_id_leaves_kb_untouched(client, admin_env, stores):
     assert ts.get_task(tid)["label_source"] == "admin"
     row = kb.get_all_records().iloc[0]
     assert row["id"] == other["id"] and row["label_source"] == "ai" and row["risk_type"] == "SCAM"
+
+
+# ── 安全審計 V-05：管理 token 不能無限猜 ───────────────────────────────────────
+def test_too_many_wrong_tokens_get_429_but_correct_token_still_works(client, admin_env, monkeypatch):
+    from app.utils import rate_limit
+
+    rate_limit.limiter.reset()
+    monkeypatch.setattr(settings, "ADMIN_AUTH_FAIL_LIMIT", 3)
+    codes = [client.post("/api/threads/poll", headers=_auth("wrong")).status_code for _ in range(5)]
+    assert codes == [401, 401, 401, 429, 429]
+    resp = client.post("/api/trending/refresh", headers=_auth("wrong"))
+    assert resp.status_code == 429 and resp.json()["code"] == "rate_limited" and "Retry" not in resp.text
+    # 正確的 token 不受影響
+    assert client.post("/api/trending/refresh", headers=_auth()).status_code == 200
+    rate_limit.limiter.reset()
+
+
+def test_weak_admin_token_only_warns(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "ADMIN_TOKEN", "short")
+    with caplog.at_level("WARNING"):
+        admin_auth.warn_if_admin_token_weak()
+    assert "shorter than" in caplog.text and "short" not in caplog.text.replace("shorter", "")
+
+
+def test_client_ip_debug_requires_admin_and_reports_own_chain(client, admin_env):
+    assert client.get("/api/admin/client-ip-debug").status_code == 401
+    resp = client.get("/api/admin/client-ip-debug",
+                      headers={**_auth(), "X-Forwarded-For": "1.2.3.4, 198.51.100.7"})
+    body = resp.json()
+    assert resp.status_code == 200
+    assert body["x_forwarded_for"] == ["1.2.3.4", "198.51.100.7"]
+    assert body["candidates_by_hops"] == {"1": "198.51.100.7", "2": "1.2.3.4"}
+    assert body["trusted_proxy_hops"] == 0 and body["client_ip_used_for_rate_limit"] == "1.2.3.4"

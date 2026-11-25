@@ -76,6 +76,7 @@ class Settings(BaseSettings):
     # ── 公開站台 / 品牌（spec §7.11）──────────────────────────
     PUBLIC_BASE_URL: str = ""           # 對外網址（分享連結、OG、Threads 回覆用），例：https://xxx.vercel.app
     ADMIN_TOKEN: str = ""               # 管理端點用的 token；空字串 = 管理功能停用
+    ADMIN_AUTH_FAIL_LIMIT: int = 10     # 同一來源 10 分鐘內管理 token 最多錯幾次（429）；0 = 不限（安全審計 V-05）
     BRAND_NAME: str = "全民查證公社"
     CONTACT_EMAIL: str = ""             # 隱私政策 / 資料刪除頁的聯絡信箱
 
@@ -141,6 +142,12 @@ class Settings(BaseSettings):
     # 預設刻意寬鬆：同一間教室／校園 Wi-Fi 的所有人對外是同一個 IP。
     RATE_LIMIT_PER_MINUTE: int = 30
     RATE_LIMIT_PER_HOUR: int = 200
+    # 限速用哪一段 X-Forwarded-For 當用戶端 IP（安全審計 V-04）。最左邊那段用戶端可以任意偽造，
+    # 直接打 Render 網址的人每次換一個值就能繞過每 IP 限制。
+    #   0（預設，維持 2026-11 以前的行為）：取最左邊，可被偽造
+    #   N > 0：取「從右邊數第 N 段」——那一段是自己的代理（Vercel／Render）記下的，用戶端改不到
+    # 正確的 N 要看正式站實際收到的標頭：管理者呼叫 GET /api/admin/client-ip-debug（經 Vercel 與直接打 Render 各一次）
+    TRUSTED_PROXY_HOPS: int = 0
 
     # 每週新查核自動評測（FR-24，app/services/weekly_eval.py）：CGU 每週額度用剩的拿來量 AI 準確率。
     # 可用額 = min(WEEKLY_EVAL_MAX_USD, CGU 剩餘額度 − WEEKLY_EVAL_RESERVE_USD)；保留額是留給網站使用者的。
