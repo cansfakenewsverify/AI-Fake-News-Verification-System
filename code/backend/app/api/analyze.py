@@ -76,9 +76,12 @@ def is_valid_http_url(content: str) -> bool:
     if not text.lower().startswith(("http://", "https://")):
         return False
     try:
-        return bool(urlparse(text).hostname)
+        if not urlparse(text).hostname:
+            return False
     except ValueError:
         return False
+    # 反斜線、帳密、兩個解析器看法不一致的網址一律當格式錯誤（安全審計 V-01）
+    return safe_url.is_strictly_valid(text)
 
 
 async def blocked_url_response(url: str) -> JSONResponse | None:

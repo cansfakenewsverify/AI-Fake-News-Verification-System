@@ -82,7 +82,10 @@ def test_text_returns_result_id_and_origin_web(client, store, enqueued):
 @pytest.mark.parametrize(
     "content",
     ["not a url", "www.example.com", "ftp://example.com/a", "http://", "https:///path",
-     "javascript:alert(1)"],
+     "javascript:alert(1)",
+     # 安全審計 V-01：urllib 與 urllib3 解析出不同主機的網址
+     "http://127.0.0.1\\@example.com/", "http://127.0.0.1:10000\\@example.com/x",
+     "http://user:pass@example.com/"],
 )
 def test_url_invalid_422_invalid_url(client, store, enqueued, content):
     resp = client.post("/api/analyze/url", json={"content": content})

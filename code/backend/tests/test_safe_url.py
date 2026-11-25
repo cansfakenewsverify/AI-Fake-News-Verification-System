@@ -41,7 +41,7 @@ class _FakeResp:
 
 @pytest.fixture
 def calls(monkeypatch):
-    """記錄 requests.request 呼叫；回應由 test 以 calls.responses 排隊。"""
+    """記錄 _pinned_request 呼叫；回應由 test 以 calls.responses 排隊。"""
     class Recorder:
         def __init__(self):
             self.kwargs = []
@@ -49,8 +49,12 @@ def calls(monkeypatch):
 
     rec = Recorder()
 
-    def fake_request(method, url, **kwargs):
-        rec.kwargs.append({"method": method, "url": url, **kwargs})
+    def fake_request(method, target, headers, timeout):
+        # safe_get 經 _pinned_request 連線（V-03）；記下與舊版相同的欄位，另記實際要連的 IP
+        rec.kwargs.append({
+            "method": method, "url": target.url, "headers": headers, "timeout": timeout,
+            "allow_redirects": False, "stream": True, "ip": target.ips[0],
+        })
         if rec.responses:
             r = rec.responses.pop(0)
             if isinstance(r, Exception):
@@ -58,7 +62,7 @@ def calls(monkeypatch):
             return r
         return _FakeResp()
 
-    monkeypatch.setattr(su.requests, "request", fake_request)
+    monkeypatch.setattr(su, "_pinned_request", fake_request)
     return rec
 
 
@@ -232,11 +236,11 @@ def test_slow_headers_bounded_by_wall_clock(monkeypatch):
     _public_dns(monkeypatch)
     monkeypatch.setattr(settings, "CRAWLER_TIMEOUT", 1)
 
-    def slow_request(method, url, **kwargs):
+    def slow_request(method, target, headers, timeout):
         time.sleep(3)  # 連線 / 回標頭一直拖
         return _FakeResp()
 
-    monkeypatch.setattr(su.requests, "request", slow_request)
+    monkeypatch.setattr(su, "_pinned_request", slow_request)
     start = time.monotonic()
     with pytest.raises(su.FetchTimeout):
         su.safe_get("https://www.example.com/")
@@ -640,3 +644,87 @@ def test_site_domain_helper():
         "https://cdc.gov.tw/news",
     )
     assert kept == [{"url": "https://www.mohw.gov.tw/b"}]
+
+
+# ── 安全審計 V-01：網址解析差異（urllib 與 urllib3 看到不同主機）────────────────
+PARSER_DIFFERENTIAL_URLS = [
+    "http://127.0.0.1\\@www.example.com/",            # urlparse 看到 example，urllib3 連 127.0.0.1
+    "http://127.0.0.1:10000\\@www.example.com/x",     # 連 port 檢查一起繞過
+    "http://user:pass@www.example.com/",
+    "http://user@www.example.com/",
+    "http://www.exa mple.com/",
+    "http://www.example.com\t/",
+    "http://www.example.com\x00/",
+]
+
+
+@pytest.mark.parametrize("url", PARSER_DIFFERENTIAL_URLS)
+def test_parser_differential_urls_never_reach_the_network(monkeypatch, calls, url):
+    _public_dns(monkeypatch)
+    with pytest.raises(su.BlockedURL):
+        su.check_url(url)
+    with pytest.raises(su.BlockedURL):
+        su.safe_get(url)
+    assert calls.kwargs == []
+    assert su.is_strictly_valid(url) is False
+
+
+def test_redirect_to_backslash_url_is_blocked(monkeypatch, calls):
+    _public_dns(monkeypatch)
+    calls.responses.append(_FakeResp(302, {"Location": "http://127.0.0.1:10000\\@www.example.com/"}))
+    with pytest.raises(su.BlockedURL):
+        su.safe_get("https://www.example.com/r")
+    assert len(calls.kwargs) == 1
+
+
+def test_normal_urls_still_parse():
+    assert su._parse_strict("https://www.mygopen.com/2024/01/a.html")[2] == "www.mygopen.com"
+    url, scheme, host, port = su._parse_strict("https://例子.測試/路徑?q=中文")
+    assert (scheme, host, port) == ("https", "xn--fsqu00a.xn--g6w251d", 443)
+    assert su._parse_strict("HTTP://WWW.Example.COM./a")[2] == "www.example.com"
+    assert su._parse_strict("http://www.example.com#@127.0.0.1/")[2] == "www.example.com"
+
+
+def test_request_goes_to_the_checked_ip_and_prefers_ipv4(monkeypatch, calls):
+    monkeypatch.setattr(su.socket, "getaddrinfo", _fake_getaddrinfo(
+        {"www.example.com": ["2606:2800:220:1::1", "93.184.216.34"]}))
+    su.safe_get("https://www.example.com/a")
+    assert calls.kwargs[0]["ip"] == "93.184.216.34"
+    assert calls.kwargs[0]["url"] == "https://www.example.com/a"
+
+
+# ── 安全審計 V-03：固定 IP 連線（不再解析第二次 DNS）──────────────────────────────
+def test_pinned_request_connects_to_ip_with_original_host_header(monkeypatch):
+    seen = {}
+
+    def fake_session_request(self, method, url, **kwargs):
+        seen.update(method=method, url=url, adapters=dict(self.adapters), trust_env=self.trust_env, **kwargs)
+        return _FakeResp()
+
+    monkeypatch.setattr(su.requests.Session, "request", fake_session_request)
+    target = su.CheckedURL("https://www.example.com/p?q=1", "https", "www.example.com", 443, ("93.184.216.34",))
+    resp = su._pinned_request("GET", target, {"User-Agent": "x"}, (3, 3))
+    assert seen["url"] == "https://93.184.216.34/p?q=1"
+    assert seen["headers"]["Host"] == "www.example.com"
+    assert seen["allow_redirects"] is False and seen["stream"] is True
+    assert seen["trust_env"] is False
+    assert isinstance(seen["adapters"]["https://"], su._PinnedHostAdapter)
+    su._close_quietly(resp)
+    assert resp.closed
+
+
+def test_pinned_request_keeps_explicit_port_and_brackets_ipv6(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(su.requests.Session, "request",
+                        lambda self, method, url, **kw: seen.update(url=url, **kw) or _FakeResp())
+    target = su.CheckedURL("http://www.example.com:80/", "http", "www.example.com", 80, ("2606:2800:220:1::1",))
+    su._pinned_request("GET", target, {}, (3, 3))
+    assert seen["url"] == "http://[2606:2800:220:1::1]:80/"
+    assert seen["headers"]["Host"] == "www.example.com:80"
+
+
+def test_pinned_adapter_sets_sni_and_hostname_check():
+    adapter = su._PinnedHostAdapter("www.example.com")
+    kw = adapter.poolmanager.connection_pool_kw
+    assert kw["server_hostname"] == "www.example.com"
+    assert kw["assert_hostname"] == "www.example.com"
