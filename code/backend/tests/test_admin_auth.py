@@ -298,3 +298,23 @@ def test_client_ip_debug_requires_admin_and_reports_own_chain(client, admin_env)
     assert body["x_forwarded_for"] == ["1.2.3.4", "198.51.100.7"]
     assert body["candidates_by_hops"] == {"1": "198.51.100.7", "2": "1.2.3.4"}
     assert body["trusted_proxy_hops"] == 0 and body["client_ip_used_for_rate_limit"] == "1.2.3.4"
+
+
+def test_rotating_spoofed_forwarded_for_cannot_bypass_the_lockout(client, admin_env, monkeypatch):
+    """驗收發現：TRUSTED_PROXY_HOPS=0 時每次換一個 X-Forwarded-For 曾可無限猜；最右段與全站桶要擋住。"""
+    from app.utils import rate_limit
+
+    rate_limit.limiter.reset()
+    monkeypatch.setattr(settings, "ADMIN_AUTH_FAIL_LIMIT", 3)
+    codes = [client.post("/api/threads/poll",
+                         headers={**_auth("wrong"), "X-Forwarded-For": f"10.9.{i}.1, 198.51.100.7"}).status_code
+             for i in range(6)]
+    assert codes[:3] == [401, 401, 401] and set(codes[3:]) == {429}
+    # 連最右段也每次換（全部偽造）時，全站桶 limit×10 次後擋下
+    rate_limit.limiter.reset()
+    codes = [client.post("/api/threads/poll",
+                         headers={**_auth("wrong"), "X-Forwarded-For": f"10.8.{i}.1, 203.0.{i}.9"}).status_code
+             for i in range(32)]
+    assert codes.count(401) == 30 and codes[-1] == 429
+    assert client.post("/api/trending/refresh", headers=_auth()).status_code == 200
+    rate_limit.limiter.reset()

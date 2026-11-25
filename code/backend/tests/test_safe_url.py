@@ -728,3 +728,30 @@ def test_pinned_adapter_sets_sni_and_hostname_check():
     kw = adapter.poolmanager.connection_pool_kw
     assert kw["server_hostname"] == "www.example.com"
     assert kw["assert_hostname"] == "www.example.com"
+
+
+def test_pinned_request_tries_next_checked_ip_when_first_refuses(monkeypatch):
+    tried = []
+
+    def fake_session_request(self, method, url, **kwargs):
+        tried.append(url)
+        if len(tried) == 1:
+            raise requests.exceptions.ConnectionError("refused")
+        return _FakeResp()
+
+    monkeypatch.setattr(su.requests.Session, "request", fake_session_request)
+    target = su.CheckedURL("https://www.example.com/", "https", "www.example.com", 443,
+                           ("93.184.216.34", "93.184.216.35"))
+    su._pinned_request("GET", target, {}, (3, 3))
+    assert tried == ["https://93.184.216.34/", "https://93.184.216.35/"]
+
+
+def test_redirect_location_with_spaces_is_encoded_not_rejected(monkeypatch, calls):
+    _public_dns(monkeypatch)
+    calls.responses.append(_FakeResp(302, {"Location": "/新聞 頁面\xa0x"}))
+    resp = su.safe_get("https://www.example.com/r")
+    assert resp.url == "https://www.example.com/%E6%96%B0%E8%81%9E%20%E9%A0%81%E9%9D%A2%C2%A0x"
+    # 編碼後的反斜線轉址仍被擋
+    calls.responses.append(_FakeResp(302, {"Location": "http://127.0.0.1:10000\\@www.example.com/"}))
+    with pytest.raises(su.BlockedURL):
+        su.safe_get("https://www.example.com/r2")

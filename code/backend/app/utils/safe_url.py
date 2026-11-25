@@ -320,10 +320,27 @@ class _PinnedHostAdapter(HTTPAdapter):
         super().init_poolmanager(*args, **kwargs)
 
 
+MAX_IPS_TRIED = 3
+
+
 def _pinned_request(method: str, target: CheckedURL, headers: Dict[str, str], timeout: Any) -> Any:
-    """V-03：直接連到 check_url_target 檢查過的 IP，不讓 requests 再解析一次 DNS。"""
+    """
+    V-03：直接連到 check_url_target 檢查過的 IP，不讓 requests 再解析一次 DNS。
+    第一個位址連不上（ConnectionError，不含逾時）就改試下一個檢查過的位址，最多 MAX_IPS_TRIED 個。
+    """
+    last_error: Optional[BaseException] = None
+    for ip in target.ips[:MAX_IPS_TRIED]:
+        try:
+            return _pinned_request_to(method, target, ip, headers, timeout)
+        except requests.exceptions.ConnectTimeout:
+            raise
+        except requests.exceptions.ConnectionError as e:
+            last_error = e
+    raise last_error if last_error else SafeFetchError("dns_no_address")
+
+
+def _pinned_request_to(method: str, target: CheckedURL, ip: str, headers: Dict[str, str], timeout: Any) -> Any:
     parts = urlsplit(target.url)
-    ip = target.ips[0]
     ip_host = f"[{ip}]" if ":" in ip else ip
     netloc = ip_host if parts.port is None else f"{ip_host}:{target.port}"
     pinned_url = urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
@@ -407,7 +424,9 @@ def safe_get(
             if resp.status_code in REDIRECT_STATUSES and location:
                 if hop >= MAX_REDIRECTS:
                     raise TooManyRedirects("too_many_redirects")
-                current = urljoin(target.url, location)
+                # 轉址目標常帶空白或沒編碼的中文（伺服器照 latin-1 回 UTF-8 也會出現 \x85、\xa0）：
+                # 先照 requests 的規則編碼再交給 _parse_strict 檢查（編碼後反斜線變 %5C，不會繞過檢查）
+                current = urljoin(target.url, requests.utils.requote_uri(location.strip()))
                 if resp.status_code == 303 and method != "HEAD":
                     method = "GET"
                 continue

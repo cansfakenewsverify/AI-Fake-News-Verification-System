@@ -8,7 +8,7 @@ build_share(result, result_id) -> {"text", "url"} | None
   （或找不到 Tier 1／2 網域）時，紅燈文案去掉「。查核來源：{source_domain}」尾段（FR-16）。
 - ai_unavailable / grey → None（spec §5.3：share=null）。
 - url = {PUBLIC_BASE_URL}/r/{id}；PUBLIC_BASE_URL 為空時退用請求的 base URL
-  （result.py 傳入，會參考 X-Forwarded-Proto/Host）；仍無絕對網址 → None。
+  （result.py 傳入；不採用用戶端可任意填的 X-Forwarded-Host，安全審計 V-06）；仍無絕對網址 → None。
   啟動時 main.py 呼叫 warn_if_public_base_url_missing() 記 warning。
 """
 import logging

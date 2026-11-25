@@ -235,3 +235,18 @@ def test_sync_demo_mode_satisfies_model(client, monkeypatch):
     for key in V2_FIELDS:
         if key != "source_tier":
             assert body[key] is not None, key
+
+
+def test_sync_url_followed_by_text_is_checked_as_text(client, store, monkeypatch):
+    """「網址＋空白＋說明文字」：網址不能含空白（安全審計 V-01），改當文字查證、不爬，而不是 422。"""
+    import app.workers.pandas_task_processor as proc
+    seen = []
+
+    async def fake_process(task_id, input_data, input_type):
+        seen.append(input_type)
+        return {"risk_type": "SAFE", "is_risk": False, "category": "x", "confidence_score": 0.5,
+                "summary": "s", "explanation": "e", "sources": []}
+
+    monkeypatch.setattr(proc, "process_analysis_task_async", fake_process)
+    resp = client.post("/api/analyze/sync", json={"content": "https://example.com/a 這是真的嗎"})
+    assert resp.status_code == 200 and seen == ["text"]
