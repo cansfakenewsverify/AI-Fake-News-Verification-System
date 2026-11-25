@@ -18,6 +18,7 @@ from fastapi import Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.config import settings
+from app.utils.rate_limit import SlidingWindowLimiter, client_ip, forwarded_chain, normalize_ip
 
 logger = logging.getLogger(__name__)
 
@@ -40,16 +41,25 @@ def require_admin(request: Request, x_admin_token: Optional[str] = Header(defaul
 
 def check_admin_token(x_admin_token: Optional[str], request: Optional[Request] = None) -> None:
     """
-    驗證管理 token。錯誤時記一次失敗；超過 _record_failure 的任一上限 → 429
-    （安全審計 V-05：原本可以無限猜）。正確的 token 永遠放行、不受失敗次數影響。
+    驗證管理 token（安全審計 V-05：原本可以無限猜）。
+    - 這個代理段（用戶端改不到的那段 IP）10 分鐘內已錯滿 → 直接 429，連 token 都不比對。
+    - 錯誤時記一次失敗；超過 _record_failure 的任一上限 → 429。
+    - 全站桶滿了不擋正確 token：不讓攻擊者癱瘓管理功能。
     """
     expected = (settings.ADMIN_TOKEN or "").strip()
     if not expected:
         raise AdminAuthError(403, MSG_ADMIN_DISABLED, "admin_disabled")
+    limit = int(getattr(settings, "ADMIN_AUTH_FAIL_LIMIT", 0) or 0)
+    if limit > 0 and request is not None:
+        # 第三輪驗收：被鎖住的來源若照樣比對，攻擊者看 200／429 就知道猜對沒，鎖定形同虛設。
+        # 所以「代理段」（用戶端改不到的那段）已鎖 → 直接 429、不比對。全站桶鎖了照常比對，
+        # 避免攻擊者把整個管理功能癱瘓；client 桶可偽造（能拿來鎖別人），也不在這裡擋。
+        wait = _FAIL_LIMITER.peek(f"edge:{_edge_ip(request)}", [(limit, FAIL_WINDOW_SECONDS)])
+        if wait:
+            raise AdminAuthError(429, MSG_TOO_MANY_FAILURES.format(n=wait), "rate_limited")
     provided = (x_admin_token or "").strip()
     if provided and hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
         return
-    limit = int(getattr(settings, "ADMIN_AUTH_FAIL_LIMIT", 0) or 0)
     if limit > 0 and request is not None:
         wait = _record_failure(request, limit)
         if wait:
@@ -60,27 +70,23 @@ def check_admin_token(x_admin_token: Optional[str], request: Optional[Request] =
 
 # 管理失敗專用的計數器，不和公開端點的限速共用（安全審計 V-05 第二輪驗收）：
 # 共用的 limiter 在 key 塞滿時會整個清空，攻擊者打公開端點、每次換 IP 就能把失敗紀錄洗掉。
-# - _fail_limiter：client／edge 兩種桶；就算被塞滿清空，總量仍由 _total_limiter 守住
-# - _total_limiter：只有一個 key（全站共用），永遠到不了 max_keys，不會被清空
-_fail_limiter = None
-_total_limiter = None
-
-
-def _limiters():
-    global _fail_limiter, _total_limiter
-    if _fail_limiter is None:
-        from app.utils.rate_limit import SlidingWindowLimiter
-
-        _fail_limiter = SlidingWindowLimiter()
-        _total_limiter = SlidingWindowLimiter(max_keys=4)
-    return _fail_limiter, _total_limiter
+# - _FAIL_LIMITER：client／edge 兩種桶；就算被塞滿清空，總量仍由 _TOTAL_LIMITER 守住
+# - _TOTAL_LIMITER：只有一個 key（全站共用），永遠到不了 max_keys，不會被清空
+# 載入時就建好（第三輪驗收：延遲建立時兩個執行緒同時進來會各建一份）。
+_FAIL_LIMITER = SlidingWindowLimiter()
+_TOTAL_LIMITER = SlidingWindowLimiter(max_keys=4)
 
 
 def reset_failure_counters() -> None:
     """測試用：清掉管理失敗紀錄。"""
-    fail, total = _limiters()
-    fail.reset()
-    total.reset()
+    _FAIL_LIMITER.reset()
+    _TOTAL_LIMITER.reset()
+
+
+def _edge_ip(request: Request) -> str:
+    """X-Forwarded-For 最右段（沒有就是連線來源），正規化成 IP（IPv6 以 /64）：用戶端改不到的那段。"""
+    chain = forwarded_chain(request)
+    return normalize_ip(chain[-1] if chain else (request.client.host if request.client else ""))
 
 
 def _record_failure(request: Request, limit: int) -> int:
@@ -91,16 +97,11 @@ def _record_failure(request: Request, limit: int) -> int:
     - total：全站共用一桶（limit × 10），獨立計數器、不會被清空：就算以上都被繞過，10 分鐘內總猜測次數仍有上限
     正確的 token 不經過這裡，所以全站桶滿了也不會把管理者鎖在外面。
     """
-    from app.utils.rate_limit import client_ip, forwarded_chain, normalize_ip
-
-    chain = forwarded_chain(request)
-    edge = normalize_ip(chain[-1] if chain else (request.client.host if request.client else ""))
-    fail, total = _limiters()
     window = [(limit, FAIL_WINDOW_SECONDS)]
     waits = (
-        fail.check(f"client:{client_ip(request)}", window),
-        fail.check(f"edge:{edge}", window),
-        total.check("all", [(limit * 10, FAIL_WINDOW_SECONDS)]),
+        _FAIL_LIMITER.check(f"client:{client_ip(request)}", window),
+        _FAIL_LIMITER.check(f"edge:{_edge_ip(request)}", window),
+        _TOTAL_LIMITER.check("all", [(limit * 10, FAIL_WINDOW_SECONDS)]),
     )
     return max(waits)
 

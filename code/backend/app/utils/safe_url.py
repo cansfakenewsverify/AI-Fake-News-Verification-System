@@ -429,6 +429,9 @@ def safe_get(
             raise FetchTimeout(f"timeout: {e}")
         except requests.exceptions.RequestException as e:
             raise SafeFetchError(f"request_failed: {e}")
+        except UnicodeError as e:
+            # 轉址 Location 不是合法 UTF-8（例如 /caf\xe9）：requests 在回應階段就 decode 失敗
+            raise SafeFetchError(f"invalid_redirect: {e}")
 
         # 看門狗：到 deadline 強制中斷 socket，讓阻塞中的 read 立刻返回
         aborted = threading.Event()

@@ -277,8 +277,11 @@ def test_too_many_wrong_tokens_get_429_but_correct_token_still_works(client, adm
     assert codes == [401, 401, 401, 429, 429]
     resp = client.post("/api/trending/refresh", headers=_auth("wrong"))
     assert resp.status_code == 429 and resp.json()["code"] == "rate_limited" and "Retry" not in resp.text
-    # 正確的 token 不受影響
-    assert client.post("/api/trending/refresh", headers=_auth()).status_code == 200
+    # 第三輪驗收：被鎖住的代理段連正確 token 都不比對（否則 200／429 會洩漏猜對沒）
+    assert client.post("/api/trending/refresh", headers=_auth()).status_code == 429
+    # 其他代理段（例如 GitHub Actions 直接打 Render）的正確 token 不受影響
+    assert client.post("/api/trending/refresh",
+                       headers={**_auth(), "X-Forwarded-For": "198.51.100.200"}).status_code == 200
     admin_auth.reset_failure_counters()
 
 
@@ -321,21 +324,18 @@ def test_rotating_spoofed_forwarded_for_cannot_bypass_the_lockout(client, admin_
 
 
 def test_flooding_the_public_limiter_cannot_wipe_the_admin_total(client, admin_env, monkeypatch):
-    """第二輪驗收：共用的 limiter 塞滿會整個清空；管理失敗的全站桶要獨立、不被洗掉。"""
-    from app.utils import rate_limit
+    """第二輪驗收：計數器塞滿會整個清空；管理失敗的全站桶要獨立、不被洗掉（這裡真的灌到清空）。"""
+    from app.utils.rate_limit import SlidingWindowLimiter
 
-    admin_auth.reset_failure_counters()
+    small = SlidingWindowLimiter(max_keys=5)
+    monkeypatch.setattr(admin_auth, "_FAIL_LIMITER", small)
+    admin_auth._TOTAL_LIMITER.reset()
     monkeypatch.setattr(settings, "ADMIN_AUTH_FAIL_LIMIT", 2)
-    for i in range(19):
-        client.post("/api/threads/poll", headers={**_auth("wrong"), "X-Forwarded-For": f"10.7.{i}.1, 203.0.{i}.9"})
-    # 攻擊者把公開限速器與管理失敗的 client／edge 計數器都塞滿、觸發清空
-    for i in range(30):
-        rate_limit.limiter.check(f"analyze:flood-{i}", [(5, 60.0)])
-    admin_auth._limiters()[0].reset()
     codes = [client.post("/api/threads/poll",
-                         headers={**_auth("wrong"), "X-Forwarded-For": f"10.6.{i}.1, 198.18.{i}.9"}).status_code
-             for i in range(3)]
-    assert codes == [401, 429, 429]          # 全站桶還記得前面 19 次（上限 20）
+                         headers={**_auth("wrong"), "X-Forwarded-For": f"10.7.{i}.1, 203.0.{i}.9"}).status_code
+             for i in range(22)]
+    assert len(small._hits) <= 5                     # client／edge 計數器確實一直被清空
+    assert codes[:20] == [401] * 20 and codes[20:] == [429, 429]   # 全站桶照樣在第 21 次擋下
     assert client.post("/api/trending/refresh", headers=_auth()).status_code == 200
     admin_auth.reset_failure_counters()
 

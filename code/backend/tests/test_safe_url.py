@@ -782,3 +782,16 @@ def test_ssl_error_is_not_retried_on_other_ips(monkeypatch):
     with pytest.raises(requests.exceptions.SSLError):
         su._pinned_request("GET", target, {}, (3, 3))
     assert len(tried) == 1
+
+
+def test_non_utf8_redirect_becomes_safe_fetch_error(monkeypatch):
+    """第三輪驗收：requests 在回應階段 decode 非 UTF-8 的 Location（例如 /caf\\xe9）會丟 UnicodeDecodeError。"""
+    _public_dns(monkeypatch)
+
+    def boom(method, target, headers, timeout):
+        raise UnicodeDecodeError("utf-8", b"/caf\xe9", 4, 5, "invalid continuation byte")
+
+    monkeypatch.setattr(su, "_pinned_request", boom)
+    with pytest.raises(su.SafeFetchError) as exc:
+        su.safe_get("https://www.example.com/")
+    assert "invalid_redirect" in exc.value.reason

@@ -68,6 +68,21 @@ class SlidingWindowLimiter:
             hits.append(now)
             return 0
 
+    def peek(self, key: str, limits: Sequence[Limit]) -> int:
+        """和 check 一樣算「還要等幾秒」，但不記這次請求（用來在動作之前先看是否已被鎖）。"""
+        limits = [(int(n), float(w)) for n, w in limits if n and n > 0 and w > 0]
+        if not limits:
+            return 0
+        now = self._clock()
+        with self._lock:
+            hits = list(self._hits.get(key) or ())
+        wait = 0.0
+        for max_hits, window in limits:
+            in_window = [t for t in hits if t > now - window]
+            if len(in_window) >= max_hits:
+                wait = max(wait, in_window[-max_hits] + window - now)
+        return max(1, math.ceil(wait)) if wait > 0 else 0
+
     def _evict(self, now: float, longest: float) -> None:
         """key 太多時清掉已經沒有有效紀錄的桶；還是太多就全部清空（寧可放行，不讓記憶體無限長大）。"""
         stale = [k for k, h in self._hits.items() if not h or h[-1] <= now - longest]
