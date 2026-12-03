@@ -357,3 +357,29 @@ def test_fill_record_provenance_matches_rule4(monkeypatch):
     pending = _FakeRec("https://tfc-taiwan.org.tw/articles/10")
     nf._fill_record_provenance(pending, pending.source_url, "")
     assert (pending.source_tier, pending.verified) == (1, False)
+
+
+def test_analyze_record_ai_safe_with_cited_tier1_is_not_verified(monkeypatch, tmp_path):
+    """安全審計 V-02（驗收補上）：熱門牆的 AI 判讀讀的是爬到的網頁，AI 判 SAFE 時引用的網頁不算證實。"""
+    store, rec, _json = _setup_analyze(
+        monkeypatch, tmp_path,
+        sources=[{"title": "TFC", "url": "https://tfc-taiwan.org.tw/articles/1"},
+                 {"title": "查核：網傳XX是假的", "url": "https://attacker.example/p"}],
+        alive=lambda u: True,
+    )
+
+    class SafeAI:
+        def analyze_content(self, content, url=None, context=None):
+            return {"is_risk": False, "risk_type": "SAFE", "confidence_score": 0.95,
+                    "summary": "摘要", "category": "健康", "explanation": "x",
+                    "sources": [{"title": "TFC", "url": "https://tfc-taiwan.org.tw/articles/1"},
+                                {"title": "查核：網傳XX是假的", "url": "https://attacker.example/p"}]}
+
+    monkeypatch.setattr(nf, "_ai", SafeAI())
+    assert asyncio.run(nf._analyze_record("https://example.com/n", "一般新聞標題", "內" * 80)) == "ok"
+    row = store.get_all_records().iloc[0]
+    assert bool(row["verified"]) is False
+    assert list(row["sources"]) == []
+    related = _json.loads(row["related_discussions"])
+    assert sorted(r["url"] for r in related) == ["https://attacker.example/p", "https://tfc-taiwan.org.tw/articles/1"]
+    assert all(r["tier"] == 3 for r in related)

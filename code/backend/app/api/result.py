@@ -77,13 +77,13 @@ def parse_platform_post(task: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def request_base_url(request: Optional[Request]) -> Optional[str]:
-    """PUBLIC_BASE_URL 未設定時的分享網址後備：優先 X-Forwarded-Proto/Host（反向代理），否則請求 base URL。"""
+    """
+    PUBLIC_BASE_URL 未設定時的分享網址後備（本機開發用）：請求本身的 base URL。
+    不採用 X-Forwarded-Host／X-Forwarded-Proto：用戶端可以任意填，分享連結會被換成別人的網站
+    （安全審計 V-06）。正式站一律設 PUBLIC_BASE_URL（render.yaml），不走這裡。
+    """
     if request is None:
         return None
-    fwd_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
-    if fwd_host:
-        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip() or request.url.scheme
-        return f"{proto}://{fwd_host}"
     return str(request.base_url).rstrip("/")
 
 

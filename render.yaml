@@ -65,6 +65,9 @@ services:
         value: "false"
       - key: USE_WEB_SEARCH
         value: "false"
+      # 安全審計 V-08：正式站不公開 /docs、/redoc、/openapi.json（端點清單含管理端點）
+      - key: EXPOSE_API_DOCS
+        value: "false"
       - key: DEMO_MODE
         value: "false"
       # 上線護欄：每日 AI 次數上限（台灣時間 00:00 歸零）與每 IP 限速；數字是字串也沒關係，Settings 會轉 int

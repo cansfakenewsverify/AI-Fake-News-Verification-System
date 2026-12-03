@@ -189,3 +189,24 @@ def test_root_version_0_3_0(client):
     body = client.get("/").json()
     assert body["version"] == "0.3.0"
     assert client.get("/openapi.json").json()["info"]["version"] == "0.3.0"
+
+
+def test_api_docs_can_be_hidden_in_production(tmp_path):
+    """安全審計 V-08：EXPOSE_API_DOCS=false 時 /docs、/redoc、/openapi.json 都是 404（設定在 import 時讀，另開行程測）。"""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    backend = Path(__file__).resolve().parents[1]
+    code = (
+        "from fastapi.testclient import TestClient\n"
+        "from app.main import app\n"
+        "c = TestClient(app)\n"
+        "print([c.get(p).status_code for p in ('/docs', '/redoc', '/openapi.json')], c.get('/').json()['docs'])\n"
+    )
+    env = {**os.environ, "EXPOSE_API_DOCS": "false", "PYTHONPATH": str(backend)}
+    out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip().splitlines()[-1] == "[404, 404, 404] None"

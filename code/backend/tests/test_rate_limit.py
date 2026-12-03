@@ -104,8 +104,29 @@ def test_client_ip_groups_ipv6_by_64_and_unwraps_mapped_ipv4():
     assert client_ip(_request({"X-Forwarded-For": "::ffff:198.51.100.7"})) == "198.51.100.7"
 
 
-def test_client_ip_truncates_garbage():
-    assert len(client_ip(_request({"X-Forwarded-For": "x" * 500}))) == 64
+def test_client_ip_garbage_all_share_one_bucket():
+    # 安全審計 V-04：亂填的字串不能拿來換桶
+    assert client_ip(_request({"X-Forwarded-For": "x" * 500})) == rate_limit.UNKNOWN_CLIENT
+    assert client_ip(_request({"X-Forwarded-For": "abc"})) == client_ip(_request({"X-Forwarded-For": "def"}))
+
+
+def test_trusted_proxy_hops_ignores_spoofed_leftmost(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_HOPS", 1)
+    # 用戶端偽造的最左段被忽略，取最右段（代理寫的）
+    assert client_ip(_request({"X-Forwarded-For": "1.2.3.4, 198.51.100.7"})) == "198.51.100.7"
+    assert client_ip(_request({"X-Forwarded-For": "5.6.7.8, 198.51.100.7"})) == "198.51.100.7"
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_HOPS", 2)
+    assert client_ip(_request({"X-Forwarded-For": "9.9.9.9, 198.51.100.7, 10.0.0.1"})) == "198.51.100.7"
+    # 段數不夠：整串都是代理寫的，取最左段
+    assert client_ip(_request({"X-Forwarded-For": "198.51.100.7"})) == "198.51.100.7"
+    # 沒有標頭：用連線來源
+    assert client_ip(_request()) == "203.0.113.9"
+
+
+def test_default_hops_keeps_old_behaviour():
+    assert client_ip(_request({"X-Forwarded-For": "198.51.100.7, 10.0.0.1"})) == "198.51.100.7"
 
 
 @pytest.fixture

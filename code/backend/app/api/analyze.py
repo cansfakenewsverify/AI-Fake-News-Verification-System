@@ -76,9 +76,12 @@ def is_valid_http_url(content: str) -> bool:
     if not text.lower().startswith(("http://", "https://")):
         return False
     try:
-        return bool(urlparse(text).hostname)
+        if not urlparse(text).hostname:
+            return False
     except ValueError:
         return False
+    # 反斜線、帳密、兩個解析器看法不一致的網址一律當格式錯誤（安全審計 V-01）
+    return safe_url.is_strictly_valid(text)
 
 
 async def blocked_url_response(url: str) -> JSONResponse | None:
@@ -380,7 +383,10 @@ async def analyze_sync(
     一次請求直接回傳最終結果，不需輪詢 task_id。
     內部直接 await 完整三層快取 + AI 流程。
     """
-    is_url = request.content.strip().lower().startswith(("http://", "https://"))
+    stripped = request.content.strip()
+    # 「網址＋空白＋說明文字」當成文字查證（FR-01 不爬），不回 422（安全審計 V-01 後網址不能含空白）
+    is_url = (stripped.lower().startswith(("http://", "https://"))
+              and not any(ch.isspace() for ch in stripped))
     content = request.content.strip() if is_url else request.content
     if is_url and not is_valid_http_url(content):
         return api_error(422, MSG_INVALID_URL, "invalid_url")

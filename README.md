@@ -193,7 +193,7 @@ AI-Fake-News-Verification-System/
 ## 🔌 公開 API
 
 Base URL：`https://fakenewsverify.vercel.app/api/...`（由 Vercel 同源代理到 Render）。
-Swagger UI：https://fakenewsverify-api.onrender.com/docs
+Swagger UI：本機 http://localhost:8000/docs（正式站為了安全不公開 API 文件，`EXPOSE_API_DOCS=false`）
 
 > 這是學生專題的免費額度：全站每天最多 300 次 AI 判定，每個 IP 每分鐘 30 次、每小時 200 次，超過回 HTTP 429。請不要用程式大量呼叫。
 

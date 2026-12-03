@@ -26,13 +26,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.services import threads_state
 from app.services.threads_service import get_threads_client
-from app.utils.admin_auth import require_admin
+from app.utils.admin_auth import check_admin_token
 from app.workers.threads_bot import PollInProgress, poll_in_progress, run_threads_poll
 
 router = APIRouter(prefix="/api/threads", tags=["threads"])
@@ -54,11 +54,11 @@ REPLIES_LIMIT_DEFAULT = 10
 REPLIES_LIMIT_MAX = 50
 
 
-def poll_allowed(x_admin_token: Optional[str] = Header(default=None)) -> bool:
-    """False = THREADS_MODE=off（直接回 threads_disabled）；否則驗 X-Admin-Token，失敗丟 401／403。"""
+def poll_allowed(request: Request, x_admin_token: Optional[str] = Header(default=None)) -> bool:
+    """False = THREADS_MODE=off（直接回 threads_disabled）；否則驗 X-Admin-Token，失敗丟 401／403／429。"""
     if settings.threads_mode_effective == "off":
         return False
-    require_admin(x_admin_token)
+    check_admin_token(x_admin_token, request)
     return True
 
 

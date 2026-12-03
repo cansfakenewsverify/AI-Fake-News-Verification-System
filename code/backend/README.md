@@ -287,7 +287,7 @@ Fallback 契約：AI 失敗時 `summary` 以「AI 分析暫時無法使用」開
 
 ## 🔌 API 路由
 
-線上：`https://fakenewsverify.vercel.app/api/...`；Swagger UI：https://fakenewsverify-api.onrender.com/docs（本機：http://localhost:8000/docs）。
+線上：`https://fakenewsverify.vercel.app/api/...`；Swagger UI：本機 http://localhost:8000/docs（正式站設 `EXPOSE_API_DOCS=false`，不公開 API 文件）。
 
 | 方法 | 路徑 | 說明 |
 |------|------|------|

@@ -300,11 +300,11 @@ def test_empty_public_base_url_falls_back_to_request_base(client, store, monkeyp
     share = client.get(f"/api/result/{tid}").json()["share"]
     assert share["url"] == f"http://testserver/r/{tid}"
 
-    # 反向代理：以 X-Forwarded-Proto/Host 組網址
+    # 用戶端填的 X-Forwarded-Host／Proto 不採用（安全審計 V-06：否則分享連結可被換成別人的網站）
     share = client.get(f"/api/result/{tid}", headers={
-        "X-Forwarded-Host": "fact.proxy.app", "X-Forwarded-Proto": "https",
+        "X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "https",
     }).json()["share"]
-    assert share["url"] == f"https://fact.proxy.app/r/{tid}"
+    assert share["url"] == f"http://testserver/r/{tid}"
 
 
 def test_empty_public_base_url_without_request_share_none(store, monkeypatch, caplog):

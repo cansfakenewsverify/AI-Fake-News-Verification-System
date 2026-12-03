@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     
     # 應用基本設定
     APP_NAME: str = "Fact Check System"
+    # /docs、/redoc、/openapi.json 是否公開（安全審計 V-08）；正式站 render.yaml 設 false
+    EXPOSE_API_DOCS: bool = True
     
     # AI API Keys（請在 .env 設定，勿寫入程式碼）
     # 學校 myai168 中繼閘道：同一把開發者金鑰可呼叫 OpenAI / Claude 等多個中繼。
@@ -76,6 +78,8 @@ class Settings(BaseSettings):
     # ── 公開站台 / 品牌（spec §7.11）──────────────────────────
     PUBLIC_BASE_URL: str = ""           # 對外網址（分享連結、OG、Threads 回覆用），例：https://xxx.vercel.app
     ADMIN_TOKEN: str = ""               # 管理端點用的 token；空字串 = 管理功能停用
+    # 管理 token 10 分鐘內最多錯幾次（429；安全審計 V-05）：同一用戶端 IP、同一代理段各算，全站合計上限是 ×10。0 = 不限
+    ADMIN_AUTH_FAIL_LIMIT: int = 10
     BRAND_NAME: str = "全民查證公社"
     CONTACT_EMAIL: str = ""             # 隱私政策 / 資料刪除頁的聯絡信箱
 
@@ -99,6 +103,10 @@ class Settings(BaseSettings):
     CLAIM_PROTOTYPES_FILE: str = "claim_prototypes.npz"
     # embedding 算不出向量時改用關鍵字＋AI 比對查核資料（票 B-48）；出問題時設 false 就回到只有 AI 判讀
     KEYWORD_FALLBACK_ENABLED: bool = True
+    # 安全審計 V-02（2026-11）：AI 判 SAFE 時，AI 自己引用的來源（例如任一 *.gov.tw 網頁）不算「已證實」，
+    # 不給綠燈、不寫成 verified（不參與語意比對）。提示注入可以讓 AI 回 SAFE 並附上真的存在的官方網頁。
+    # 綠燈只留給查核機構規則列（rule／gold）與管理者覆寫。設 false = 回到舊行為。
+    AI_SAFE_REQUIRES_FACTCHECK: bool = True
     # 備援比對用學校的本地模型：免費、不計額度（2026-11-04 題組比較：gemma 抽關鍵字約 1.5 秒；
     # gpt-oss 判斷同一則約 5 秒，負例 5 輪都沒配錯，gpt-5.6-luna 約 12 秒且把反駁句配成謠言）
     KEYWORD_EXTRACT_MODEL: str = "gemma-4-26b-a4b-it"
@@ -137,6 +145,12 @@ class Settings(BaseSettings):
     # 預設刻意寬鬆：同一間教室／校園 Wi-Fi 的所有人對外是同一個 IP。
     RATE_LIMIT_PER_MINUTE: int = 30
     RATE_LIMIT_PER_HOUR: int = 200
+    # 限速用哪一段 X-Forwarded-For 當用戶端 IP（安全審計 V-04）。最左邊那段用戶端可以任意偽造，
+    # 直接打 Render 網址的人每次換一個值就能繞過每 IP 限制。
+    #   0（預設，維持 2026-11 以前的行為）：取最左邊，可被偽造
+    #   N > 0：取「從右邊數第 N 段」——那一段是自己的代理（Vercel／Render）記下的，用戶端改不到
+    # 正確的 N 要看正式站實際收到的標頭：管理者呼叫 GET /api/admin/client-ip-debug（經 Vercel 與直接打 Render 各一次）
+    TRUSTED_PROXY_HOPS: int = 0
 
     # 每週新查核自動評測（FR-24，app/services/weekly_eval.py）：CGU 每週額度用剩的拿來量 AI 準確率。
     # 可用額 = min(WEEKLY_EVAL_MAX_USD, CGU 剩餘額度 − WEEKLY_EVAL_RESERVE_USD)；保留額是留給網站使用者的。

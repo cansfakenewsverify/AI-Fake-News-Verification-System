@@ -69,6 +69,8 @@ async def lifespan(app: FastAPI):
 
     from app.utils.share import warn_if_public_base_url_missing
     warn_if_public_base_url_missing()
+    from app.utils.admin_auth import warn_if_admin_token_weak
+    warn_if_admin_token_weak()
 
     # 上線護欄：先讀一次今日 AI 次數，/health 的 daily_ai_calls 才有數字（讀不到只記 log，不擋啟動）
     if ai_budget.enabled:
@@ -148,12 +150,15 @@ async def lifespan(app: FastAPI):
 
 
 # ── FastAPI app ──────────────────────────────────────────────
+# API 文件只在 EXPOSE_API_DOCS=true 時公開（安全審計 V-08：正式站關掉，不把端點清單給攻擊者看）
+_API_DOCS_ON = bool(settings.EXPOSE_API_DOCS)
 app = FastAPI(
     title=settings.APP_NAME,
     description="AI Fake News Verification System API",
     version=APP_VERSION,
     docs_url=None,
-    redoc_url="/redoc",
+    redoc_url="/redoc" if _API_DOCS_ON else None,
+    openapi_url="/openapi.json" if _API_DOCS_ON else None,
     lifespan=lifespan,
 )
 
@@ -226,19 +231,21 @@ if _static_dir.exists():
     app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
 
 
-@app.get("/docs", include_in_schema=False)
-async def custom_swagger_ui_html():
-    return get_swagger_ui_html(
-        openapi_url=app.openapi_url,
-        title=settings.APP_NAME,
-        swagger_ui_parameters={"tryItOutEnabled": True},
-        swagger_css_url="/static/swagger-custom.css",
-    )
+if _API_DOCS_ON:
+    @app.get("/docs", include_in_schema=False)
+    async def custom_swagger_ui_html():
+        return get_swagger_ui_html(
+            openapi_url=app.openapi_url,
+            title=settings.APP_NAME,
+            swagger_ui_parameters={"tryItOutEnabled": True},
+            swagger_css_url="/static/swagger-custom.css",
+        )
 
 
 @app.get("/")
 async def root():
-    return {"message": "AI Fake News Verification System", "version": APP_VERSION, "docs": "/docs"}
+    return {"message": "AI Fake News Verification System", "version": APP_VERSION,
+            "docs": "/docs" if _API_DOCS_ON else None}
 
 
 @app.get("/health")
