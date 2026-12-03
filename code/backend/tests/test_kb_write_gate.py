@@ -40,7 +40,7 @@ def _save(store, text, sources, **kwargs):
 
 def test_tier1_source_verified_true(tmp_path):
     store = PandasStore(data_dir=str(tmp_path))
-    rec, _ = _save(store, "假冒165詐騙", [{"title": "165", "url": "https://165.npa.gov.tw/x"}])
+    rec, _ = _save(store, "假冒165詐騙", [{"title": "165", "url": "https://www.mygopen.com/2026/01/x.html"}])
     assert rec["id"]
     assert rec["verified"] is True
     assert rec["source_tier"] == 1
@@ -157,7 +157,7 @@ def test_load_old_parquet_defaults(tmp_path):
     assert store.find_by_hash(CacheService.generate_hash("舊資料0")) is not None
 
     # 舊檔上再寫新列：筆數 +1、新欄位保留
-    rec, _ = _save(store, "新資料", [{"title": "165", "url": "https://165.npa.gov.tw/"}], vector=_vec(99))
+    rec, _ = _save(store, "新資料", [{"title": "165", "url": "https://www.mygopen.com/2026/01/y.html"}], vector=_vec(99))
     df2 = store.get_all_records()
     assert len(df2) == 4
     new_row = df2[df2["id"] == rec["id"]].iloc[0]

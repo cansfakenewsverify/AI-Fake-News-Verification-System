@@ -9,7 +9,7 @@ from app.services.task_store import TaskStore
 AI_RESULT = {
     "is_risk": True, "risk_type": "SCAM", "category": "Investment",
     "confidence_score": 0.95, "summary": "測試摘要", "explanation": "測試解釋",
-    "sources": [{"title": "165", "url": "https://165.npa.gov.tw/"}],
+    "sources": [{"title": "165", "url": "https://www.mygopen.com/2026/01/a.html"}],
 }
 
 

@@ -192,7 +192,7 @@ def test_ai_result_carries_evidence_and_similar_cases(tmp_path, monkeypatch):
 
     assert ai.calls == 1 and result["cached"] is False
     assert (result["confidence_level"], result["confidence_basis"]) == ("中", "similar_case")
-    assert result["confidence_score"] == 0.99                           # AI 自評仍保留，但不決定信心
+    assert result["confidence_score"] == 0.85                           # 無來源的 MISINFO 自評上限 0.85（news_guard），且不決定信心
     assert result["evidence"]["nearest_similarity"] == pytest.approx(0.70, abs=1e-3)
     assert result["evidence"]["nearest_degrees"] == pytest.approx(45.6, abs=0.1)
     [case] = result["similar_news"]

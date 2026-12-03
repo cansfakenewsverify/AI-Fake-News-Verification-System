@@ -21,8 +21,8 @@
     "confidence_score": 0.0,
     "confidence_level": "低",
     "confidence_note": "模型自評信心，未經機率校準（實際效能請參考評測報告）",
-    "summary": "目前不支援影片與 Facebook／Instagram 連結，請貼上文字內容",
-    "explanation": "目前不支援影片與 Facebook／Instagram 連結，請貼上文字內容",
+    "summary": "目前不支援影片（YouTube、TikTok 等）與 Facebook／Instagram 連結，請貼上文字內容",
+    "explanation": "目前不支援影片（YouTube、TikTok 等）與 Facebook／Instagram 連結，請貼上文字內容",
     "sources": [],
     "related_discussions": [],
     "verified": false,
@@ -40,7 +40,7 @@
   },
   "error": null,
   "share": {
-    "text": "🟡 這則訊息 AI 尚無法確認：目前不支援影片與 Facebook／Instagram 連結，請貼上文字內容。轉傳前請先查證",
+    "text": "🟡 這則訊息 AI 尚無法確認：目前不支援影片（YouTube、TikTok 等）與 Facebook／Instagram 連結，請貼上文字內容。轉傳前請先查證",
     "url": "https://fcc-demo.vercel.app/r/fx-unverifiable"
   }
 }

@@ -263,7 +263,7 @@ code/backend/
 │   │   ├── pg_store.py         ★雲端 store：PgKnowledgeStore／PgTaskStore／PgAuditStore（介面與行為對齊本機版）
 │   │   ├── task_store.py       本機任務＝結果頁 Parquet（上限 5,000 筆，只修剪已結束的）
 │   │   ├── audit_store.py      本機覆寫／回饋紀錄 Parquet
-│   │   ├── crawler.py          網址爬取（safe_url + trafilatura）；影音與 FB／IG 回 unsupported_platform
+│   │   ├── crawler.py          網址爬取（safe_url + trafilatura）；影音與 FB／IG 回 unsupported_platform；非 HTML／純文字（PDF、圖片）回 unsupported_content
 │   │   ├── news_fetcher.py     熱門牆流程＋第 9 節標記規則；search_service.py = MyGoPen／TFC RSS＋Cofacts
 │   │   ├── hot_claims.py       熱門查證排行：查證紀錄 tasks.kb_id × 半衰期 3 小時的時間衰減、7 天視窗（FR-21）
 │   │   ├── evidence.py         ★證據信心（FR-22）：信心規則表 assess、相似查證 similar_news、話術差距 pattern_margin
@@ -736,6 +736,13 @@ npm run build          # 輸出 dist\；CI 的 frontend job 跑 build＋test:uni
   AI 寫的標題不算；AI 在來源附的 verdict／tier 欄位一律拿掉，Cofacts 一律實際查。`AI_SAFE_REQUIRES_FACTCHECK=true`（預設）時，
   **AI 判 SAFE 一律不算已證實**：AI 引用的網頁改列相關討論、黃燈「尚無查核機構證實」、知識庫列存 `verified=false`（快取命中的舊列一樣）；
   綠燈只留給查核機構規則列與管理者覆寫。理由：Tier 1 只看網域，只能證明「網址存在」，不能證明該頁支持 AI 的判定。
+  **2026-12 起再加一道：AI 自己引用的來源，網域要在 `source_tier.PUBLIC_FACTCHECK_DOMAINS`（TFC、MyGoPen、Cofacts）才能 `verified=true` 公開**；
+  who.int、cdc.gov、gov.tw 與媒體查核報導（Tier 2）仍可在結果頁當來源顯示，但 AI 判定不進公開知識庫與熱門（提示注入污染事件）。
+  使用者貼的查核機構網址、`factcheck_sync`（rule）、gold、admin 覆寫不受影響。提示注入樣式的輸入（`news_guard.looks_like_prompt_injection`）一律 `verified=false`。
+  **無來源 MISINFO 護欄**（`app/utils/news_guard.py`，`_finish_ai` 內）：AI 判 MISINFO 又沒有 Tier 1／2 來源時，內容像近期事件新聞
+  （事件動詞＋具名機構或日期、無謠言用語與詐騙特徵）改判 UNVERIFIABLE，其餘信心上限 0.85（燈號不變）。每次判讀的 prompt 最前面另加
+  台北時區的「今天日期」前言（`ai_service._current_date_preamble`）。**太短輸入**（去標點後 <4 字或只有「這是真的嗎」之類，
+  `app/utils/input_check.py`）：處理器直接回固定 UNVERIFIABLE，不送 AI、不耗額度、不寫庫（Threads 機器人另有自己的 8 字規則，未合併）。
 - **紅黃綠燈號只有一個權威**：`app/utils/verdict.py` 的 `frame_of()`（8 列規則表寫在該檔開頭）。AI 的系統 prompt 也要求
   `sources` 只列已做出判定的來源、找不到就回 `[]`（FR-19，`ai_service.SYSTEM_PROMPT_V41`）。
 

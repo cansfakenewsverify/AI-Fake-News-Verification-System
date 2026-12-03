@@ -90,7 +90,7 @@
   1. 同網址二次 → `cache_layer="url"`。
   2. 私網／保留位址（`127.0.0.0/8`、`10/8`、`172.16/12`、`192.168/16`、`169.254/16`（含 `169.254.169.254`）、`::1`、`fc00::/7`、`localhost`、`*.local`、非 http/https 協定、轉址到私網）→ 422 `code:"blocked_url"`，且**不發出任何 HTTP 請求**（第 9 節 SSRF）。
   3. 爬取失敗（非 2xx、連線逾時 10 s 或總逾時 `CRAWLER_TIMEOUT`（config.py:64，預設 30 s）、回應 >2 MB、內文 <50 字；與第 9 節 SSRF 列同一組數字，FN-2a 以 mock 驗證兩個逾時各自生效）→ 任務 `completed`、`risk_type="UNVERIFIABLE"`、`frame_type="yellow"`、`explanation`=「無法讀取此網頁內容（{原因}），請改貼文字內容再試」；不呼叫 AI、不寫知識庫（取代現行 raise「爬取失敗」→ 500）。
-  4. 影音／FB／IG 網址（`crawler.detect_platform` 舊分支）→ 同 3 的 UNVERIFIABLE 路徑，`explanation`=「目前不支援影片與 Facebook／Instagram 連結，請貼上文字內容」；Playwright、yt-dlp 依賴移除（共識 §2、§4）。
+  4. 影音／FB／IG 網址（`crawler.detect_platform` 舊分支）→ 同 3 的 UNVERIFIABLE 路徑，`explanation`=「目前不支援影片（YouTube、TikTok 等）與 Facebook／Instagram 連結，請貼上文字內容」；Playwright、yt-dlp 依賴移除（共識 §2、§4）。
   5. `threads.net`／`threads.com` 貼文網址不特別處理，走一般爬取（多半 UNVERIFIABLE）；結果頁加提示文案 `unverifiable_threads_hint`。
   6. 爬取成功者 `sources` 經 `url_validator.filter_valid_sources` 過濾（既有），再經 FR-16 `tier_of()` 分級，只留 Tier 1／2；被查的網址本身不得被當成自己的查核來源（`sources[].url` 與輸入網址同網域時剔除）。
 
@@ -824,7 +824,7 @@ P0 畫面 = S1、S2、S3、S4、S6（只讀版）；UI-1 截圖檢核表以此�
 
 | key | 文案 |
 |-----|------|
-| `home_tagline` | 貼上訊息，10 秒知道真假 |
+| `home_tagline` | 貼上訊息，約半分鐘知道真假 |
 | `home_sub` | AI 判定詐騙／假訊息、尚待確認或查無異常，並附上查核來源。 |
 | `tab_text` / `tab_url` / `tab_image` | 文字／網址／圖片 |
 | `input_placeholder_text` | 貼上 LINE、Threads 或任何地方看到的訊息… |

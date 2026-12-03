@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 
 from app.utils.parquet_io import atomic_write_parquet, concat_rows, path_lock, read_parquet_retry
-from app.utils.source_tier import TIER_LABELS, tier_of
+from app.utils.source_tier import TIER_LABELS, is_public_factcheck_url, tier_of
 
 
 def _locked(method):
@@ -89,7 +89,10 @@ def compute_write_gate(
     source_tier = best if best in (1, 2) else None
 
     if verified is None:
-        verified = (label_source in DETERMINISTIC_LABEL_SOURCES) or source_tier in (1, 2)
+        # AI 自己引用的來源只有查核機構網域才能公開（who.int 等官方網域只顯示、不公開）
+        verified = (label_source in DETERMINISTIC_LABEL_SOURCES) or any(
+            s["tier"] in (1, 2) and is_public_factcheck_url(s.get("url") or "") for s in graded
+        )
     return graded, source_tier, bool(verified)
 
 

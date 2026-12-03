@@ -195,7 +195,8 @@ def _validation_message(errors) -> str:
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = exc.errors()
     # ctx 內可能帶例外物件（無法 JSON 序列化），轉成字串再輸出
-    detail = jsonable_encoder(errors, custom_encoder={Exception: str})
+    # 只留 type／loc／msg：pydantic 的 input 欄位是使用者原文（過長輸入會整篇回傳），ctx 也不需要
+    detail = [{k: e.get(k) for k in ("type", "loc", "msg")} for e in jsonable_encoder(errors, custom_encoder={Exception: str})]
     return JSONResponse(
         status_code=422,
         content={

@@ -32,7 +32,9 @@ from app.services.cache_service import CacheService
 from app.services.vector_service import VectorService
 from app.services import keyword_match
 from app.utils.claim_text import matching_text
+from app.utils.input_check import MSG_TOO_SHORT, is_meaningless_input
 from app.utils.labels import category_label
+from app.utils.news_guard import guard_unsourced_misinfo, looks_like_prompt_injection
 from app.utils.source_tier import TIER_LABELS, grade_sources, tier_of
 from app.utils.url_validator import filter_valid_sources
 from app.utils.verdict import frame_of, is_fallback
@@ -351,8 +353,9 @@ CRAWL_FAILURE_REASONS = {
     "too_large": "網頁超過 2 MB",
     "http_error": "網頁無法存取",
     "too_short": "網頁內文過短",
+    "unsupported_content": "不是網頁文字內容",
 }
-MSG_UNSUPPORTED_PLATFORM = "目前不支援影片與 Facebook／Instagram 連結，請貼上文字內容"
+MSG_UNSUPPORTED_PLATFORM = "目前不支援影片（YouTube、TikTok 等）與 Facebook／Instagram 連結，請貼上文字內容"
 MSG_UNREADABLE_PAGE = "無法讀取此網頁內容（{reason}），請改貼文字內容再試"
 
 
@@ -462,6 +465,7 @@ async def cache_would_hit(input_data: str, input_type: str) -> bool:
     """
     if input_type == "image":
         return False
+    input_data = input_data.strip()
     pandas_store = get_knowledge_store() if settings.use_supabase else PandasStore()
 
     def _usable(row: Optional[Dict[str, Any]]) -> bool:
@@ -650,7 +654,20 @@ async def process_analysis_task_async(
         return await _keyword_fallback(text) if text else None
 
     try:
+        if input_type in ("text", "url"):
+            input_data = input_data.strip()  # 前後空白不該讓同一句話算成兩筆（hash 與寫庫都用這份）
         is_url = input_data.startswith("http://") or input_data.startswith("https://")
+
+        # 太短或只有提問：直接給固定結果，不送 AI、不耗額度、不寫知識庫
+        if input_type == "text" and not is_url and is_meaningless_input(input_data):
+            result = _build_result(
+                _unverifiable_analysis(MSG_TOO_SHORT),
+                cached=False, cache_layer=None, result_id=task_id,
+                label_source="ai", sources=[], related_discussions=[],
+            )
+            await asyncio.to_thread(_complete, task_store, task_id, result)
+            _log_verification(result, origin, started, None, None, None)
+            return result
 
         # ── Layer 0: URL 快取 ──────────────────────────────────────────
         if input_type in ("text", "url") and is_url:
@@ -768,7 +785,7 @@ async def process_analysis_task_async(
 
         return await _finish_ai(
             task_store, task_id, ai_result, ai_service, origin, started,
-            input_url=url, neighbours=neighbours, margin=margin,
+            input_url=url, neighbours=neighbours, margin=margin, content=content,
             save=lambda graded_ai, related: pandas_store.save_record(
                 data_type=input_type.upper(),
                 # 文字輸入存「使用者原文」：與 content_vector 語意一致；網址輸入存爬到的內文
@@ -780,8 +797,10 @@ async def process_analysis_task_async(
                 label_source="ai",
                 # AI 判「無法查證」的列只供一模一樣的文字命中，不參與語意比對、不上知識庫頁（票 B-43）
                 # AI 判 SAFE 的列也不寫成 verified（安全審計 V-02）：不會被別人的改寫句語意命中、不上知識庫頁
+                # 提示注入樣式的輸入也一律不公開（知識庫污染）
                 verified=(False if (_safe_str(graded_ai.get("risk_type")).upper() == "UNVERIFIABLE"
-                                    or _ai_safe_needs_factcheck("ai", _safe_str(graded_ai.get("risk_type"))))
+                                    or _ai_safe_needs_factcheck("ai", _safe_str(graded_ai.get("risk_type")))
+                                    or looks_like_prompt_injection(content))
                           else None),
                 origin=origin,
                 last_result_id=task_id,
@@ -801,6 +820,7 @@ async def _finish_ai(
     origin: str, started: float, save=None, kb_id: Optional[str] = None,
     input_url: Optional[str] = None,
     neighbours: Optional[List[Dict[str, Any]]] = None, margin: Optional[float] = None,
+    content: str = "",
 ) -> Dict[str, Any]:
     """L3 之後：剔除同網域 → filter_valid_sources → grade_sources → 寫知識庫（fallback 不寫）→ 組結果。"""
     ai_result = dict(ai_result) if isinstance(ai_result, dict) else {}
@@ -824,6 +844,8 @@ async def _finish_ai(
         # AI 給的來源不可信（可能被提示注入）：不採用 AI 自帶的判定欄位與標題（安全審計 V-02）
         tiered, related, tier_ms = await grade_sources(sources, untrusted=True)
         ai_result["sources"] = tiered
+        # 確定性護欄：沒有查核來源的 MISINFO（近期新聞改無法查證、其餘壓信心上限）
+        ai_result = guard_unsourced_misinfo(ai_result, content, tiered)
 
     evidence = evidence_mod.assess(
         _safe_str(ai_result.get("risk_type")) or "SAFE", ai_unavailable=fallback, label_source="ai",

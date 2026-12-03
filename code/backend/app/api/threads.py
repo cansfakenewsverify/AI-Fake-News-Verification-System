@@ -114,11 +114,14 @@ def build_status() -> Dict[str, Any]:
     daily = state.get("daily") if isinstance(state.get("daily"), dict) else {}
     last_stats = state.get("last_stats")
     invalid_reason = getattr(client, "invalid_reason", None) or None
+    poll_seconds = int(settings.THREADS_POLL_SECONDS or 0) or int(settings.THREADS_POLL_MINUTES) * 60
     return {
         "enabled": mode in ("live", "sim"),
         "mode": mode,
         "configured": bool(client is not None and client.available),
-        "poll_minutes": int(settings.THREADS_POLL_MINUTES),
+        # 與 main.py 排程同一規則：THREADS_POLL_SECONDS > 0 時以秒為準（雲端是 30 秒）
+        "poll_seconds": poll_seconds,
+        "poll_minutes": poll_seconds // 60 if poll_seconds % 60 == 0 else round(poll_seconds / 60, 2),
         "replied_count": len(state.get("replied_ids") or []),
         "last_poll_at": state.get("last_poll_at"),
         "last_poll_stats": last_stats if isinstance(last_stats, dict) else None,

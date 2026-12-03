@@ -12,6 +12,19 @@ from app.config import settings
 from app.utils.safe_url import SafeFetchError, safe_get
 
 
+_TEXT_TYPES = ('text/html', 'text/plain', 'application/xhtml+xml')
+
+
+def _looks_textual(headers: Optional[Dict[str, str]], body: bytes) -> bool:
+    """Content-Type 是 HTML／純文字才收；沒標 Content-Type 時看前 512 位元組像不像文字（PDF、圖片、壓縮檔都不是）。"""
+    ctype = next((v for k, v in (headers or {}).items() if str(k).lower() == 'content-type'), '')
+    ctype = str(ctype).split(';')[0].strip().lower()
+    if ctype:
+        return ctype in _TEXT_TYPES
+    head = (body or b'')[:512]
+    return b'\x00' not in head and not head.startswith((b'%PDF', b'\x89PNG', b'\xff\xd8', b'PK'))
+
+
 class CrawlerService:
     """爬蟲服務類別"""
     
@@ -77,6 +90,8 @@ class CrawlerService:
             return None, CrawlerService._failure(url, 'http_error', str(e))
         if not resp.ok:
             return None, CrawlerService._failure(url, 'http_error', f'HTTP {resp.status_code}')
+        if not _looks_textual(getattr(resp, 'headers', None), resp.content):
+            return None, CrawlerService._failure(url, 'unsupported_content', 'not html/text')
         return resp.content, None
 
     @staticmethod

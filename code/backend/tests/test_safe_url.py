@@ -523,7 +523,7 @@ def test_unsupported_platform_unverifiable_copy(monkeypatch, calls, tmp_path, ur
     assert len(calls.kwargs) == 0
     assert result["risk_type"] == "UNVERIFIABLE"
     assert result["frame_type"] == "yellow" and result["frame_label"] == "無法查證"
-    assert result["explanation"] == "目前不支援影片與 Facebook／Instagram 連結，請貼上文字內容"
+    assert result["explanation"] == "目前不支援影片（YouTube、TikTok 等）與 Facebook／Instagram 連結，請貼上文字內容"
     assert ts.get_task(tid)["status"] == "completed"
     assert PandasStore(data_dir=str(tmp_path)).get_all_records().empty
 

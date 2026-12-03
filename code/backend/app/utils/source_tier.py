@@ -30,6 +30,14 @@ TIER1_DOMAINS = (
     "cdc.gov",
 )
 COFACTS_DOMAINS = ("cofacts.tw", "cofacts.g0v.tw")
+# 只有這些真正的查核機構，才能讓「AI 自己引用的來源」把知識庫列變成公開（verified）。
+# who.int／cdc.gov／gov.tw 仍是結果頁的 Tier 1 顯示來源，但不夠格公開 AI 判定（2026-12 提示注入污染事件）。
+# Cofacts 的 Tier 1 本來就要求有 RUMOR／NOT_RUMOR 回覆（分級時已查過）。
+PUBLIC_FACTCHECK_DOMAINS = ("tfc-taiwan.org.tw", "mygopen.com") + COFACTS_DOMAINS
+
+
+def is_public_factcheck_url(url: str) -> bool:
+    return _host_matches(_host_of(url), PUBLIC_FACTCHECK_DOMAINS)
 # 轉址／社群平台：無論標題為何一律 Tier 3
 ALWAYS_TIER3_DOMAINS = ("news.google.com", "threads.com", "threads.net", "facebook.com", "line.me")
 

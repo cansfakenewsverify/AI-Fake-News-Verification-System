@@ -277,7 +277,10 @@ Fallback 契約：AI 失敗時 `summary` 以「AI 分析暫時無法使用」開
 |------|------|------|
 | 每日 AI 次數上限 | `app/services/ai_budget.py` | 計數存 SQL 表 `ai_usage_daily`，主機重啟不歸零。達上限後，沒查過的內容回 429 `daily_cap_reached`（帶 `Retry-After`）；快取命中照常放行 |
 | 每 IP 限速 | `app/utils/rate_limit.py` | 行程內滑動視窗（每分鐘、每小時），超過回 429 `rate_limited` |
-| 請求大小上限 | `app/utils/body_limit.py` | JSON 1 MB、圖片 10 MB，超過回 413 `payload_too_large` |
+| 請求大小上限 | `app/utils/body_limit.py` | JSON 1 MB、圖片 10 MB，超過回 413 `payload_too_large`；422 的 `detail` 只留 type／loc／msg，不回傳原文 |
+| 太短輸入 | `app/utils/input_check.py` | 去標點後 <4 字或只有「這是真的嗎」：直接回 UNVERIFIABLE，不送 AI、不耗額度、不寫庫 |
+| 無來源 MISINFO 護欄 | `app/utils/news_guard.py` | 近期事件新聞改「無法查證」、其餘信心上限 0.85；提示注入樣式輸入不進公開知識庫 |
+| 公開知識庫白名單 | `source_tier.PUBLIC_FACTCHECK_DOMAINS` | AI 引用的來源只有 TFC／MyGoPen／Cofacts 才能讓條目公開；who.int、gov.tw 只顯示 |
 | SSRF 防護 | `app/utils/safe_url.py` | 只允許 http／https 與 port 80／443；DNS 解析後拒絕 loopback、私有與保留位址；轉址最多 3 次且每跳重新檢查；回應超過 2 MB 中止。被拒回 422 `blocked_url` |
 | 管理端點授權 | `app/utils/admin_auth.py` | `X-Admin-Token` 與 `ADMIN_TOKEN` 以固定時間比對；缺或錯回 401，`ADMIN_TOKEN` 沒設定回 403 |
 

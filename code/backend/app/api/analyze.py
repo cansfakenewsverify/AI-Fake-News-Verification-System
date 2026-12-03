@@ -20,6 +20,7 @@ from app.services.ai_budget import ai_budget
 from app.services.store_factory import get_task_store
 from app.utils import safe_url
 from app.utils.body_limit import IMAGE_MAX_BYTES, payload_too_large_body
+from app.utils.input_check import is_meaningless_input
 from app.utils.labels import CATEGORY_LABEL_UNKNOWN, category_label
 from app.utils.rate_limit import rate_limited_response
 
@@ -104,6 +105,8 @@ async def daily_cap_response(content: str, input_type: str) -> JSONResponse | No
     FR-14：今日 AI 次數已達 DAILY_AI_CALL_CAP 時，未命中快取的查證在「建立任務前」回
     429 daily_cap_reached（Retry-After 到隔日 00:00 +08:00）；快取命中照常放行。
     """
+    if input_type == "text" and is_meaningless_input(content):
+        return None  # 太短的輸入由處理器直接回固定結果，不耗額度
     if not ai_budget.enabled or not await asyncio.to_thread(ai_budget.cap_reached):
         return None
     from app.workers.pandas_task_processor import cache_would_hit
@@ -213,7 +216,7 @@ class AnalyzeTextRequest(BaseModel):
                 "string_too_short", "String should have at least 1 character",
                 {"min_length": 1},
             )
-        return value
+        return value.strip()
 
 
 class AnalyzeResponse(BaseModel):
