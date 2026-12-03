@@ -526,8 +526,12 @@ async def process_analysis_task_async(
                 refreshed = await _refresh_evidence(row, label_source, tiered)
                 if refreshed is not None:
                     evidence, similar = refreshed
+        analysis = row.get("ai_analysis")
+        if label_source not in DETERMINISTIC_LABEL_SOURCES and isinstance(analysis, dict):
+            # 護欄上線前存下的「沒有來源的 MISINFO」（例如近期真新聞被判假）：讀快取時一樣套用，不用等資料被刪
+            analysis = guard_unsourced_misinfo(analysis, _safe_str(row.get("raw_content")) or input_data, tiered)
         result = _build_result(
-            row.get("ai_analysis"), cached=True, cache_layer=layer, result_id=task_id,
+            analysis, cached=True, cache_layer=layer, result_id=task_id,
             label_source=label_source,
             sources=tiered, related_discussions=related,
             kb_id=_safe_str(row.get("id")) or None,

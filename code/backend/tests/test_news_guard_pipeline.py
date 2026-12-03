@@ -4,6 +4,7 @@ import asyncio
 import pytest
 
 import app.workers.pandas_task_processor as proc
+from app.services.cache_service import CacheService
 from app.services.pandas_store import PandasStore
 from app.services.task_store import TaskStore
 from test_kb_write_gate import TIER1, _FakeAI, _ai, _patch_proc, _run_proc, _save, _vec
@@ -96,3 +97,14 @@ def test_surrounding_whitespace_same_hash(tmp_path, monkeypatch):
     _, second, _ = _run_proc(tmp_path, "假冒銀行客服要求匯款到指定帳戶")
     assert second["cached"] is True and fake.calls == 1
     assert _rows(tmp_path).iloc[0]["raw_content"] == "假冒銀行客服要求匯款到指定帳戶"
+
+
+def test_stale_cached_real_news_row_is_guarded_on_read(tmp_path, monkeypatch):
+    """護欄上線前存下的無來源 MISINFO（真新聞被判假）：同一句 hash 命中時也要被護欄改成無法查證。"""
+    store = PandasStore(data_dir=str(tmp_path))
+    h = CacheService.generate_hash(BUFFETT)
+    store.save_record(data_type="TEXT", raw_content=BUFFETT, content_hash=h, ai_result=_ai([], risk_type="MISINFO"))
+    _patch_proc(monkeypatch, tmp_path, _FakeAI(_ai([], risk_type="MISINFO")))
+    _, result, _ = _run_proc(tmp_path, BUFFETT)
+    assert result["cached"] is True and result["cache_layer"] == "hash"
+    assert result["risk_type"] == "UNVERIFIABLE" and result["frame_type"] == "yellow"

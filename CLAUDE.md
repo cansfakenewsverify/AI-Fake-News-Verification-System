@@ -326,7 +326,7 @@ code/backend/
 │   ├── supabase_keepalive.py   Supabase pg_cron 每 5 分鐘呼叫 Render /health（不加參數只看狀態；--apply 建立、--remove 刪除）
 │   ├── test_threads_bot.py     機器人乾跑／--live／--reset-sim／--poll
 │   └── threads_sim_mentions.example.json、threads_sim_seed.json   模擬模式的範例 mentions 與 gold 種子
-├── tests/                      ★pytest **1,104 個**離線測試（零 AI 點數，CI 每次 push 跑）＋ test_pg_store.py **34 個** Postgres
+├── tests/                      ★pytest **1,105 個**離線測試（零 AI 點數，CI 每次 push 跑）＋ test_pg_store.py **34 個** Postgres
 │                                契約測試（要 RUN_PG_TESTS=1，平常略過）；conftest.py 預設關閉上線護欄。
 │                                test_marking_rules 守第 9 節；test_verdict／test_ai_service_contract 守燈號與 fallback 契約
 ├── data/
@@ -417,7 +417,7 @@ curl.exe -s https://fakenewsverify.vercel.app/api/health
 # ── 後端：以下都先 cd code\backend ──
 .\venv\Scripts\python -m pip install -r requirements.txt
 .\venv\Scripts\python -m uvicorn app.main:app --reload --port 8000    # API 文件 http://localhost:8000/docs（正式站 EXPOSE_API_DOCS=false 不公開）
-.\venv\Scripts\python -m pytest tests -q                              # 1,104 個，離線、零點數
+.\venv\Scripts\python -m pytest tests -q                              # 1,105 個，離線、零點數
 .\venv\Scripts\python scripts\check_db.py                             # 本機知識庫／熱門的資料分佈（唯讀）
 .\venv\Scripts\python scripts\test_ai_provider.py --provider cgu      # 低成本測 AI＋embedding（各一次呼叫）
 .\venv\Scripts\python scripts\evaluate.py --report-only               # 只重算評測報告（不呼叫 AI、零點數）
@@ -740,7 +740,7 @@ npm run build          # 輸出 dist\；CI 的 frontend job 跑 build＋test:uni
   who.int、cdc.gov、gov.tw 與媒體查核報導（Tier 2）仍可在結果頁當來源顯示，但 AI 判定不進公開知識庫與熱門（提示注入污染事件）。
   使用者貼的查核機構網址、`factcheck_sync`（rule）、gold、admin 覆寫不受影響。提示注入樣式的輸入（`news_guard.looks_like_prompt_injection`）一律 `verified=false`。
   **無來源 MISINFO 護欄**（`app/utils/news_guard.py`，`_finish_ai` 內）：AI 判 MISINFO 又沒有 Tier 1／2 來源時，內容像近期事件新聞
-  （事件動詞＋具名機構或日期、無謠言用語與詐騙特徵）改判 UNVERIFIABLE，其餘信心上限 0.85（燈號不變）。每次判讀的 prompt 最前面另加
+  （事件動詞＋具名機構或日期、無謠言用語與詐騙特徵）改判 UNVERIFIABLE，其餘信心上限 0.85（燈號不變；讀到護欄上線前存下的快取列也同樣套用）。每次判讀的 prompt 最前面另加
   台北時區的「今天日期」前言（`ai_service._current_date_preamble`）。**太短輸入**（去標點後 <4 字或只有「這是真的嗎」之類，
   `app/utils/input_check.py`）：處理器直接回固定 UNVERIFIABLE，不送 AI、不耗額度、不寫庫（Threads 機器人另有自己的 8 字規則，未合併）。
 - **紅黃綠燈號只有一個權威**：`app/utils/verdict.py` 的 `frame_of()`（8 列規則表寫在該檔開頭）。AI 的系統 prompt 也要求
