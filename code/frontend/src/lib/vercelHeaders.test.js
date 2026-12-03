@@ -29,5 +29,17 @@ test("CSP script hash matches every inline script in index.html", () => {
 });
 
 test("rewrites still proxy /api to Render and keep the SPA fallback", () => {
-  assert.deepEqual(vercel.rewrites.map((r) => r.source), ["/api/(.*)", "/((?!.*\\.html$).*)"]);
+  assert.deepEqual(vercel.rewrites.map((r) => r.source), ["/api/(.*)", "/((?!assets/)(?!.*\\.[A-Za-z0-9]+$).*)"]);
+});
+
+test("SPA fallback skips /assets and file-like paths, and /assets are cached immutably", () => {
+  const re = new RegExp(`^${vercel.rewrites[1].source}$`);
+  for (const spa of ["/", "/trending", "/r/4c34d3c4-cb78-4a3e-aab2-8d57a4b8e7fe", "/knowledge"]) {
+    assert.ok(re.test(spa), `${spa} should fall back to index.html`);
+  }
+  for (const file of ["/assets/missing-123.js", "/assets/x", "/favicon.svg", "/robots.txt", "/foo/bar.png"]) {
+    assert.ok(!re.test(file), `${file} should not be rewritten to index.html`);
+  }
+  const assetsRule = vercel.headers.find((h) => h.source === "/assets/(.*)");
+  assert.ok(assetsRule.headers.some((h) => h.key === "Cache-Control" && h.value.includes("immutable")));
 });
