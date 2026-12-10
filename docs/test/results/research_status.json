@@ -328,39 +328,41 @@
   },
   "confidence_fetch": {
     "corpus_by": {
-      "Cofacts:MISINFO:kb": 7178,
-      "Cofacts:SAFE:analysis": 1767,
-      "MyGoPen:MISINFO:kb": 4220,
+      "Cofacts:MISINFO:kb": 7187,
+      "Cofacts:SAFE:analysis": 1769,
+      "MyGoPen:MISINFO:kb": 4226,
       "MyGoPen:SAFE:analysis": 61,
-      "MyGoPen:SCAM:kb": 168,
-      "TFC:MISINFO:kb": 7268,
+      "MyGoPen:SCAM:kb": 170,
+      "TFC:MISINFO:kb": 7296,
       "TFC:SAFE:analysis": 4
     },
-    "corpus_rows": 20666,
+    "corpus_rows": 20713,
     "dedupe": {
       "conflicting_gold": 0,
       "correctness_changed": 24,
-      "fallback_rows": 386,
+      "fallback_rows": 431,
       "repeated": 342,
-      "rows": 5957,
-      "unique": 5229,
+      "rows": 6010,
+      "unique": 5237,
       "verdict_changed": 58,
       "weeks": [
         "2026-10-19",
         "2026-10-26",
         "2026-11-02",
-        "2026-11-09"
+        "2026-11-09",
+        "2026-11-16",
+        "2026-11-23"
       ]
     },
     "matching": {
-      "Cofacts:cofacts_article": 33,
+      "Cofacts:cofacts_article": 37,
       "Cofacts:corpus": 2555,
-      "MyGoPen:corpus": 991,
-      "TFC:corpus": 1650,
+      "MyGoPen:corpus": 993,
+      "TFC:corpus": 1652,
       "no_date": 0
     },
     "since": "2026-10-19",
-    "updated_at": "2026-12-03T09:32:06+08:00"
+    "updated_at": "2026-12-10T23:42:29+08:00"
   },
   "embed_small": {
     "budget": {
@@ -407,6 +409,6 @@
       "text-embedding-3-large": 0,
       "text-embedding-3-small": 20581
     },
-    "updated_at": "2026-12-03T09:32:38+08:00"
+    "updated_at": "2026-12-10T23:43:01+08:00"
   }
 }
