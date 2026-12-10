@@ -265,3 +265,86 @@ def test_override_without_kb_id_leaves_kb_untouched(client, admin_env, stores):
     assert ts.get_task(tid)["label_source"] == "admin"
     row = kb.get_all_records().iloc[0]
     assert row["id"] == other["id"] and row["label_source"] == "ai" and row["risk_type"] == "SCAM"
+
+
+# ── 安全審計 V-05：管理 token 不能無限猜 ───────────────────────────────────────
+def test_too_many_wrong_tokens_get_429_but_correct_token_still_works(client, admin_env, monkeypatch):
+    from app.utils import rate_limit
+
+    admin_auth.reset_failure_counters()
+    monkeypatch.setattr(settings, "ADMIN_AUTH_FAIL_LIMIT", 3)
+    codes = [client.post("/api/threads/poll", headers=_auth("wrong")).status_code for _ in range(5)]
+    assert codes == [401, 401, 401, 429, 429]
+    resp = client.post("/api/trending/refresh", headers=_auth("wrong"))
+    assert resp.status_code == 429 and resp.json()["code"] == "rate_limited" and "Retry" not in resp.text
+    # 第三輪驗收：被鎖住的代理段連正確 token 都不比對（否則 200／429 會洩漏猜對沒）
+    assert client.post("/api/trending/refresh", headers=_auth()).status_code == 429
+    # 其他代理段（例如 GitHub Actions 直接打 Render）的正確 token 不受影響
+    assert client.post("/api/trending/refresh",
+                       headers={**_auth(), "X-Forwarded-For": "198.51.100.200"}).status_code == 200
+    admin_auth.reset_failure_counters()
+
+
+def test_weak_admin_token_only_warns(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "ADMIN_TOKEN", "short")
+    with caplog.at_level("WARNING"):
+        admin_auth.warn_if_admin_token_weak()
+    assert "shorter than" in caplog.text and "short" not in caplog.text.replace("shorter", "")
+
+
+def test_client_ip_debug_requires_admin_and_reports_own_chain(client, admin_env):
+    assert client.get("/api/admin/client-ip-debug").status_code == 401
+    resp = client.get("/api/admin/client-ip-debug",
+                      headers={**_auth(), "X-Forwarded-For": "1.2.3.4, 198.51.100.7"})
+    body = resp.json()
+    assert resp.status_code == 200
+    assert body["x_forwarded_for"] == ["1.2.3.4", "198.51.100.7"]
+    assert body["candidates_by_hops"] == {"1": "198.51.100.7", "2": "1.2.3.4"}
+    assert body["trusted_proxy_hops"] == 0 and body["client_ip_used_for_rate_limit"] == "1.2.3.4"
+
+
+def test_rotating_spoofed_forwarded_for_cannot_bypass_the_lockout(client, admin_env, monkeypatch):
+    """驗收發現：TRUSTED_PROXY_HOPS=0 時每次換一個 X-Forwarded-For 曾可無限猜；最右段與全站桶要擋住。"""
+    from app.utils import rate_limit
+
+    admin_auth.reset_failure_counters()
+    monkeypatch.setattr(settings, "ADMIN_AUTH_FAIL_LIMIT", 3)
+    codes = [client.post("/api/threads/poll",
+                         headers={**_auth("wrong"), "X-Forwarded-For": f"10.9.{i}.1, 198.51.100.7"}).status_code
+             for i in range(6)]
+    assert codes[:3] == [401, 401, 401] and set(codes[3:]) == {429}
+    # 連最右段也每次換（全部偽造）時，全站桶 limit×10 次後擋下
+    admin_auth.reset_failure_counters()
+    codes = [client.post("/api/threads/poll",
+                         headers={**_auth("wrong"), "X-Forwarded-For": f"10.8.{i}.1, 203.0.{i}.9"}).status_code
+             for i in range(32)]
+    assert codes.count(401) == 30 and codes[-1] == 429
+    assert client.post("/api/trending/refresh", headers=_auth()).status_code == 200
+    admin_auth.reset_failure_counters()
+
+
+def test_flooding_the_public_limiter_cannot_wipe_the_admin_total(client, admin_env, monkeypatch):
+    """第二輪驗收：計數器塞滿會整個清空；管理失敗的全站桶要獨立、不被洗掉（這裡真的灌到清空）。"""
+    from app.utils.rate_limit import SlidingWindowLimiter
+
+    small = SlidingWindowLimiter(max_keys=5)
+    monkeypatch.setattr(admin_auth, "_FAIL_LIMITER", small)
+    admin_auth._TOTAL_LIMITER.reset()
+    monkeypatch.setattr(settings, "ADMIN_AUTH_FAIL_LIMIT", 2)
+    codes = [client.post("/api/threads/poll",
+                         headers={**_auth("wrong"), "X-Forwarded-For": f"10.7.{i}.1, 203.0.{i}.9"}).status_code
+             for i in range(22)]
+    assert len(small._hits) <= 5                     # client／edge 計數器確實一直被清空
+    assert codes[:20] == [401] * 20 and codes[20:] == [429, 429]   # 全站桶照樣在第 21 次擋下
+    assert client.post("/api/trending/refresh", headers=_auth()).status_code == 200
+    admin_auth.reset_failure_counters()
+
+
+def test_edge_bucket_groups_ipv6_by_64(client, admin_env, monkeypatch):
+    admin_auth.reset_failure_counters()
+    monkeypatch.setattr(settings, "ADMIN_AUTH_FAIL_LIMIT", 2)
+    codes = [client.post("/api/threads/poll",
+                         headers={**_auth("wrong"), "X-Forwarded-For": f"10.5.{i}.1, 2001:db8:1:2::{i + 1:x}"}).status_code
+             for i in range(3)]
+    assert codes == [401, 401, 429]
+    admin_auth.reset_failure_counters()

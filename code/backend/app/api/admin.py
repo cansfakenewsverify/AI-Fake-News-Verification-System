@@ -12,12 +12,14 @@ import json
 import logging
 from typing import Any, Dict, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, constr
 
 from app.services import factcheck_sync, weekly_eval
 from app.services.store_factory import get_audit_store, get_knowledge_store, get_task_store
+from app.config import settings
+from app.utils import rate_limit
 from app.utils.admin_auth import require_admin
 from app.utils.labels import category_label
 from app.utils.verdict import frame_of, is_fallback
@@ -244,3 +246,21 @@ def get_weekly_eval_report():
 def get_weekly_eval_results():
     """最近一次評測的逐題結果（網址、雜湊、真值、AI 判定；不含訊息原文）。"""
     return _eval_report_guard() or PlainTextResponse(weekly_eval.results_csv(), media_type="text/csv; charset=utf-8")
+
+
+@router.get("/client-ip-debug")
+def client_ip_debug(request: Request):
+    """
+    安全審計 V-04：決定 TRUSTED_PROXY_HOPS 用。只回「這一次請求自己」的 X-Forwarded-For 各段與連線來源，
+    以及現在的設定會把它算成哪個 IP。經 Vercel（https://fakenewsverify.vercel.app/api/...）與直接打 Render
+    各呼叫一次：經 Vercel 時要取到自己的真實 IP、直接打 Render 時偽造的最左段不能被採用，才是對的 N。
+    """
+    chain = rate_limit.forwarded_chain(request)
+    return {
+        "x_forwarded_for": chain,
+        "peer": request.client.host if request.client else None,
+        "trusted_proxy_hops": int(settings.TRUSTED_PROXY_HOPS or 0),
+        "client_ip_used_for_rate_limit": rate_limit.client_ip(request),
+        # 每個 N 會取到哪一段，方便直接對照
+        "candidates_by_hops": {str(n): chain[-n] for n in range(1, len(chain) + 1)},
+    }

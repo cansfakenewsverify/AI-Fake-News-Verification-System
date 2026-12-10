@@ -16,6 +16,7 @@ import sys
 from datetime import datetime
 from typing import Optional, List
 
+from app.config import settings
 from app.services.search_service import SearchService
 from app.services.tfc_client import quoted_claim
 from app.services.crawler import CrawlerService
@@ -24,7 +25,7 @@ from app.services.vector_service import VectorService
 from app.services.store_factory import get_knowledge_store
 from app.services.cache_service import CacheService
 from app.utils.verdict import is_fallback
-from app.utils.source_tier import tier_of, grade_sources
+from app.utils.source_tier import TIER_LABELS, tier_of, grade_sources
 from app.utils.url_validator import filter_valid_sources
 from app.models.fact_check_record import FactCheckRecord
 from app.database_sql import SessionLocal
@@ -460,7 +461,12 @@ async def _analyze_record(url: str, title: str, fallback_content: str) -> str:
             )
             if ai_result and not is_fallback(ai_result):
                 # FR-17 (a)：Tier 1/2 必須先通過 url_validator，再分級（比照 B-15）
-                tiered, related = await _validate_and_grade(ai_result.get("sources") or [])
+                # AI 讀的是爬到的網頁（可被提示注入）：AI 給的來源不可信（安全審計 V-02）
+                tiered, related = await _validate_and_grade(ai_result.get("sources") or [], untrusted=True)
+                if tiered and _ai_safe_needs_factcheck(ai_result):
+                    # AI 判 SAFE 時引用的網頁不算查核來源（AI_SAFE_REQUIRES_FACTCHECK），改列相關討論
+                    related = [{**s, "tier": 3, "tier_label": TIER_LABELS[3]} for s in tiered] + related
+                    tiered = []
                 ai_result = {**ai_result, "sources": tiered}
                 try:
                     await asyncio.to_thread(
@@ -496,14 +502,20 @@ async def _analyze_record(url: str, title: str, fallback_content: str) -> str:
     return "ok"
 
 
-async def _validate_and_grade(sources: list):
-    """url_validator（阻塞 → to_thread）→ grade_sources。回傳 (Tier 1/2, Tier 3)。"""
+def _ai_safe_needs_factcheck(ai_result: dict) -> bool:
+    """與 pandas_task_processor._ai_safe_needs_factcheck 同規則（AI 判 SAFE 不算已證實）。"""
+    return (bool(settings.AI_SAFE_REQUIRES_FACTCHECK)
+            and str((ai_result or {}).get("risk_type") or "").upper() == "SAFE")
+
+
+async def _validate_and_grade(sources: list, untrusted: bool = False):
+    """url_validator（阻塞 → to_thread）→ grade_sources。回傳 (Tier 1/2, Tier 3)。untrusted = 來源是 AI 給的。"""
     try:
         valid = await asyncio.to_thread(filter_valid_sources, sources)
     except Exception as e:
         _print(f"[NewsFetcher] URL validation error: {e}")
         valid = []   # 驗證失敗 → 保守視為無可信來源
-    tiered, related, _tier_ms = await grade_sources(valid)
+    tiered, related, _tier_ms = await grade_sources(valid, untrusted=untrusted)
     return tiered, related
 
 

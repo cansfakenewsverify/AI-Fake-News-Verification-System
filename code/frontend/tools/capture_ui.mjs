@@ -46,7 +46,7 @@ const SHOTS = [
   // ── S1 首頁 ────────────────────────────────────────────────────────────────
   {
     screen: "S1 首頁", n: 1, state: "empty", route: "/", widths: [375, 1280],
-    waitFor: "貼上訊息，10 秒知道真假",
+    waitFor: "貼上訊息，約半分鐘知道真假",
   },
   {
     screen: "S1 首頁", n: 1, state: "backend_down", route: "/", widths: [375, 1280],

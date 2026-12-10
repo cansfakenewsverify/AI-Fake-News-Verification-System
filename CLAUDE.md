@@ -10,6 +10,9 @@
 **現況（2026-10-03）**
 - 系統已經是**線上網站**：<https://fakenewsverify.vercel.app>。Vercel（React 靜態檔）把 `/api/*` 同源代理到 Render 後端
   `https://fakenewsverify-api.onrender.com`（FastAPI），資料在 Supabase Postgres + pgvector。架構與操作見第 12 節。
+- **安全修補（2026-11-26，分支 `security/audit-fixes-2026-11`，還沒合併上線）**：SSRF 網址解析差異與 DNS rebinding、
+  提示注入偽造查核來源騙綠燈、限速可偽造、管理 token 可無限猜、分享網址、前端安全標頭、正式站 API 文件。
+  新設定 `AI_SAFE_REQUIRES_FACTCHECK`、`TRUSTED_PROXY_HOPS`、`ADMIN_AUTH_FAIL_LIMIT`、`EXPOSE_API_DOCS`（第 7、9、12 節）。
 - AI 只用學校 **CGU AIR 閘道**：分析 `gpt-5.6-luna`（2026-09-30 閘道下架 `gpt-5.4-mini` 後改用；主模型被下架時自動改用
   備援 `gpt-6-luna`）；embedding 2026-11-06 起改用學校 **Mercury** 的 `bge-m3`（1024 維，同一把 `CGU_API_KEY`，票 B-52；
   2026-11-07 上線、正式站語意比對恢復，之前是 `text-embedding-3-small`）；myai168 已停用（第 2 節）。2026-10 系統提示加判定校準
@@ -34,7 +37,7 @@
   `video/hf-scenario/tools/capture.mjs` 到正式站自動錄。情境一貼文字＝冷水煮蛋、情境二 Threads＝法國暴動「唯獨豬肉沒人搶」的 AI 圖（用 Threads 上真的在流傳的那則貼文，負責人在底下貼上原文＋@機器人錄 T1；兩則都是台灣事實查核中心查過的謠言，命中要靠語意比對，錄之前先試查；豬肉那段台詞刻意不說好笑、不提宗教），每段都是負責人（A）與同學（B）一問一答。4 個鏡頭 2026-11-02 拍好（轉成 H.264 放在 `video/hf-scenario/assets/live/`，進 git），分鏡（`data/storyboard.json`）已照新劇本改好
   （28 個鏡頭約 3 分半，2026-11-03 拿掉片名卡與「本片情節虛構」說明卡、字幕照實拍實際說的話改；網站錄影還沒錄的步驟顯示「網站畫面待補」替身卡；旁白定案 AI 語音）。出片指令在 `presentations/2026-11_第二次簡報/04_出片步驟.md`；
   **2026-11-03 查明學校因資安考量關閉 API 與外部模型，不是維修**：閘道 `/embeddings` 回 404「目前的上游模式（codex）不支援」，模型清單沒有 embedding，語意比對不會自己恢復。2026-11-03 上線備援（embedding 程式全部保留，恢復後自動回到語意比對）：算不出向量時走關鍵字比對（票 B-48，`app/services/keyword_match.py`，cache_layer=keyword，`KEYWORD_FALLBACK_ENABLED=false` 可關；有誤命中，DEF-14／票 B-51；2026-11-04 研究分支改用學校本地模型與較嚴的比對提示，待上線），查核同步照常寫入、向量待補（票 B-49）。長期來源（O-38）2026-11-05 定案：學校的新服務 Mercury 只有 `bge-m3`，**2026-11-06 正式資料庫 18,922 列已重算成 bge-m3 向量**（舊向量改名保留在 `content_vector_te3s`），門檻依實測校準改成 0.84（票 B-52）；**2026-11-07 上線（main 2ee9977），正式站改寫句命中 `vector` 層、`/api/health` 的 embedding `ok:true`**；同一次也上線 Ray 的判讀模型斷路器（`app/services/model_breaker.py`：主模型 2 分鐘內滿載 3 次就先用 `gpt-6-luna`，每 5 分鐘試探，`/api/health` 的 `ai_model_breaker`）。關鍵字比對仍是算不出向量時的備援。煮蛋的網站畫面 `site_egg` 是貼知識庫原文錄的（`video/hf-scenario/raw/site_egg_text.txt` 不進 git）；查核中心的豬肉報告已進知識庫，負責人同日決定不錄 Threads 錄螢幕 T1，影片的 Threads 段維持標明的示意畫面，OP-10 維持未執行（票 O-39）。
-- **期末成果展 2026-12-03**：資料在 `presentations/2026-12_期末成果展/`（系統介紹稿、評審可能提問與回答稿、必背數字、前一晚檢查清單）。
+- **期末成果展 2026-12-03**：資料在 `presentations/2026-12_期末成果展/`（系統介紹稿、評審可能提問與回答稿、必背數字、前一晚檢查清單；成果展簡報 16 張 `02_成果展簡報.pdf`／`.pptx`，PPTX 是整張圖片＋備忘稿，不能改字）。
   注意：11-16、11-23 的每週評測分別有 19／23、26／30 題「AI 服務不可用」，11-30 的報告沒有進 repo，展前要先看 `/api/health`。
 - **日常實作照 `docs/rebuild/03_tickets.md` 的票做**。上游文件：`00_consensus.md`（共識）→ `01_spec.md`（規格 v1.4）；
   測試項目、實測結果與未結缺陷在 `docs/test/TP-FNV-2026-01.md`（**v2.1 完整版**，2026-11-03 回填，6.10 整體判定未達成、DEF-13 語意比對停用：學校因資安考量關閉 API 與外部模型，閘道沒有 embedding（2026-11-03 上線備援，embedding 程式保留：算不出向量時走關鍵字比對，票 B-48，有誤命中 DEF-14／票 B-51；查核同步照常寫入、向量待補，票 B-49）；6.7 為 2026-09-30 換模型後重測，6.8、6.9 為 2026-10 判定校準後重測，
@@ -262,7 +265,7 @@ code/backend/
 │   │   ├── pg_store.py         ★雲端 store：PgKnowledgeStore／PgTaskStore／PgAuditStore（介面與行為對齊本機版）
 │   │   ├── task_store.py       本機任務＝結果頁 Parquet（上限 5,000 筆，只修剪已結束的）
 │   │   ├── audit_store.py      本機覆寫／回饋紀錄 Parquet
-│   │   ├── crawler.py          網址爬取（safe_url + trafilatura）；影音與 FB／IG 回 unsupported_platform
+│   │   ├── crawler.py          網址爬取（safe_url + trafilatura）；影音與 FB／IG 回 unsupported_platform；非 HTML／純文字（PDF、圖片）回 unsupported_content
 │   │   ├── news_fetcher.py     熱門牆流程＋第 9 節標記規則；search_service.py = MyGoPen／TFC RSS＋Cofacts
 │   │   ├── hot_claims.py       熱門查證排行：查證紀錄 tasks.kb_id × 半衰期 3 小時的時間衰減、7 天視窗（FR-21）
 │   │   ├── evidence.py         ★證據信心（FR-22）：信心規則表 assess、相似查證 similar_news、話術差距 pattern_margin
@@ -277,7 +280,8 @@ code/backend/
 │   │   ├── verdict.py          ★紅黃綠單一權威 frame_of（8 列規則）＋ is_fallback（fallback 唯一判斷點）
 │   │   ├── claim_text.py       語意比對用的文字：去掉「網傳／聽說／請問」開頭詞與「是真的嗎？」結尾（只影響算向量的文字）
 │   │   ├── source_tier.py      ★來源分級 Tier 1/2/3（tier_of、grade_sources；offline 時不發請求）
-│   │   ├── safe_url.py         SSRF 防護（check_url／safe_get）；url_validator.py 經它過濾 AI 幻覺出的死連結
+│   │   ├── safe_url.py         SSRF 防護（check_url／safe_get；兩個解析器看法不一致的網址一律拒絕、連線固定到檢查過的 IP）；
+│   │   │                        url_validator.py 經它過濾 AI 幻覺出的死連結
 │   │   ├── admin_auth.py       require_admin（X-Admin-Token；ADMIN_TOKEN 空字串 = 403 停用）
 │   │   ├── rate_limit.py / body_limit.py   每 IP 限速（429）／請求大小上限（413；一般 1 MB、圖片 10 MB）
 │   │   └── labels.py / share.py / parquet_io.py   分類中文化／分享文案與結果頁網址／Parquet 原子寫入＋行程內鎖
@@ -324,7 +328,7 @@ code/backend/
 │   ├── supabase_keepalive.py   Supabase pg_cron 每 5 分鐘呼叫 Render /health（不加參數只看狀態；--apply 建立、--remove 刪除）
 │   ├── test_threads_bot.py     機器人乾跑／--live／--reset-sim／--poll
 │   └── threads_sim_mentions.example.json、threads_sim_seed.json   模擬模式的範例 mentions 與 gold 種子
-├── tests/                      ★pytest **933 個**離線測試（零 AI 點數，CI 每次 push 跑）＋ test_pg_store.py **34 個** Postgres
+├── tests/                      ★pytest **1,105 個**離線測試（零 AI 點數，CI 每次 push 跑）＋ test_pg_store.py **34 個** Postgres
 │                                契約測試（要 RUN_PG_TESTS=1，平常略過）；conftest.py 預設關閉上線護欄。
 │                                test_marking_rules 守第 9 節；test_verdict／test_ai_service_contract 守燈號與 fallback 契約
 ├── data/
@@ -355,7 +359,7 @@ code/frontend/                  React 19 + Vite 8.3.0 + Tailwind 4
     ├── lib/                    api.js（★所有後端呼叫的唯一入口、FALLBACK_PREFIX）、fixtures.js、verdict.js、history.js、
     │                            validateInput.js、httpUrl.js、theme.js、useDocumentTitle.js
     ├── dev/fixtures/           開發用假回應（VITE_FIXTURES=1 才生效，production build 會剔除；用法看該資料夾 README）
-    └── **/*.test.js            單元測試（node --test，**409 個**）
+    └── **/*.test.js            單元測試（node --test，**413 個**）
 legacy/                         已封存、不再維護：舊單檔查核儀 fake-news-detector.html、_run_detector.bat、README.md
 render.yaml                     Render Blueprint（後端雲端部署設定；金鑰只在 Render 後台輸入，檔案裡只有鍵名）
 .github/workflows/ci.yml        push／PR：test（後端 pytest）＋ frontend（build、單元測試）
@@ -414,8 +418,8 @@ curl.exe -s https://fakenewsverify.vercel.app/api/health
 
 # ── 後端：以下都先 cd code\backend ──
 .\venv\Scripts\python -m pip install -r requirements.txt
-.\venv\Scripts\python -m uvicorn app.main:app --reload --port 8000    # API 文件 http://localhost:8000/docs
-.\venv\Scripts\python -m pytest tests -q                              # 933 個，離線、零點數
+.\venv\Scripts\python -m uvicorn app.main:app --reload --port 8000    # API 文件 http://localhost:8000/docs（正式站 EXPOSE_API_DOCS=false 不公開）
+.\venv\Scripts\python -m pytest tests -q                              # 1,105 個，離線、零點數
 .\venv\Scripts\python scripts\check_db.py                             # 本機知識庫／熱門的資料分佈（唯讀）
 .\venv\Scripts\python scripts\test_ai_provider.py --provider cgu      # 低成本測 AI＋embedding（各一次呼叫）
 .\venv\Scripts\python scripts\evaluate.py --report-only               # 只重算評測報告（不呼叫 AI、零點數）
@@ -453,7 +457,7 @@ $env:RUN_PG_TESTS='1'; .\venv\Scripts\python -m pytest tests\test_pg_store.py -q
 # ── 前端：以下都先 cd code\frontend ──
 npm ci                 # 依 package-lock.json 安裝
 npm run dev            # http://localhost:5173，/api 由 vite 代理到 localhost:8000
-npm run test:unit      # node --test，409 個
+npm run test:unit      # node --test，413 個
 npm run lint
 npm run build          # 輸出 dist\；CI 的 frontend job 跑 build＋test:unit
 ```
@@ -506,6 +510,11 @@ npm run build          # 輸出 dist\；CI 的 frontend job 跑 build＋test:uni
 - **async 端點內不要直接呼叫 requests / 檔案或資料庫 IO**：會卡死整個 event loop（AI 呼叫最長 `AI_TIMEOUT_SECONDS`＝60 秒）。
   照 `pandas_task_processor.py` 的做法包 `asyncio.to_thread`；store 的方法（Parquet 與 Postgres 版）都是阻塞 IO。
 - **使用者或 AI 給的網址，對外請求一律走 `app/utils/safe_url.py`**（SSRF 防護），不要直接 `requests.get`。
+  不要改回「用 `urlparse` 檢查、再把原字串交給 requests」：兩者對反斜線的解讀不同，`http://127.0.0.1:10000\@example.com/`
+  會讓檢查器看到 example.com、實際連到 127.0.0.1:10000（安全審計 V-01，2026-11）。`safe_get` 連線固定到 `check_url_target`
+  檢查過的 IP（V-03）；測試要 mock 連線時替換 `safe_url._pinned_request`。
+- **AI 的輸出不能直接決定信任等級**（安全審計 V-02）：使用者貼的文字與被爬的網頁會進 AI 的提示，可被提示注入。
+  AI 給的來源一律 `grade_sources(..., untrusted=True)`（拿掉 AI 自帶的 verdict／tier、標題不能升 Tier 2）；第 9 節 ④。
 - **燈號與文案各只有一個來源**：燈號只讀 `frame_type`／`frame_label`（`verdict.frame_of`），前端與 Threads 回覆不自行由
   `risk_type` 推顏色；前端使用者看得到的字一律放 `src/i18n.js`。
 - **runtime 資料不要提交**（`factcheck.db`、`tasks.parquet`、`data/threads_*`… 已 gitignore）。`knowledge_base.parquet` 是已提交的種子，
@@ -529,6 +538,10 @@ npm run build          # 輸出 dist\；CI 的 frontend job 跑 build＋test:uni
 ## 8. 待辦 / 進行中（更新時請維護這段）
 
 ### 未完成（現況）
+- [ ] **安全修補上線**（分支 `security/audit-fixes-2026-11`，2026-11-26；審計報告與進度只在負責人電腦 `docs/security/`，不進 git）：
+      負責人說「推」才合併。上線後：① 用 `GET /api/admin/client-ip-debug`（經 Vercel 與直接打 Render 各一次）決定 `TRUSTED_PROXY_HOPS`
+      並寫進 render.yaml（V-04，預設 0 仍可被偽造）；② 前端 CSP 觀察一週沒問題後把 `Content-Security-Policy-Report-Only` 改成
+      `Content-Security-Policy`（V-07）；③ 每週評測的安全題綠燈比例會下降（AI 判 SAFE 改黃燈，V-02），覆核時別當成退步
 - [ ] **信心程度驗證（負責人 2026-10-28：這一輪最重要；驗證沒過關就拿掉信心標示）**：計畫在
       `docs/test/信心程度驗證計畫.md`（過關標準 2026-10-28 負責人確認：照草案）。已知：AI 自評分數 `confidence_score` 沒有鑑別力（AUROC 0.53），
       綠燈條件 `GREEN_MIN_CONFIDENCE=0.7` 擋不到任何 SAFE 判定；同一則內容兩週重查，AI 判定 17% 不同。
@@ -721,6 +734,17 @@ npm run build          # 輸出 dist\；CI 的 frontend job 跑 build＋test:uni
   沒有任何 Tier 1／2 來源 → 顯示「尚無查核機構證實」，而且**不給綠燈**。
   ③ **知識庫寫入門檻**（`pandas_store.compute_write_gate`，雲端版共用）：`verified=true` 的條件是至少一個通過 `url_validator` 的
   Tier 1／2 來源，或確定性標記（`label_source` 為 rule／gold／admin）；否則以 `verified=false` 保存——不參與向量命中、不出現在知識庫頁。
+  ④ **AI 自己給的來源不能自我升級**（安全審計 V-02，2026-11）：Tier 2 的「標題命中查核語境」只採用伺服器自己抓到的標題（RSS），
+  AI 寫的標題不算；AI 在來源附的 verdict／tier 欄位一律拿掉，Cofacts 一律實際查。`AI_SAFE_REQUIRES_FACTCHECK=true`（預設）時，
+  **AI 判 SAFE 一律不算已證實**：AI 引用的網頁改列相關討論、黃燈「尚無查核機構證實」、知識庫列存 `verified=false`（快取命中的舊列一樣）；
+  綠燈只留給查核機構規則列與管理者覆寫。理由：Tier 1 只看網域，只能證明「網址存在」，不能證明該頁支持 AI 的判定。
+  **2026-12 起再加一道：AI 自己引用的來源，網域要在 `source_tier.PUBLIC_FACTCHECK_DOMAINS`（TFC、MyGoPen、Cofacts）才能 `verified=true` 公開**；
+  who.int、cdc.gov、gov.tw 與媒體查核報導（Tier 2）仍可在結果頁當來源顯示，但 AI 判定不進公開知識庫與熱門（提示注入污染事件）。
+  使用者貼的查核機構網址、`factcheck_sync`（rule）、gold、admin 覆寫不受影響。提示注入樣式的輸入（`news_guard.looks_like_prompt_injection`）一律 `verified=false`。
+  **無來源 MISINFO 護欄**（`app/utils/news_guard.py`，`_finish_ai` 內）：AI 判 MISINFO 又沒有 Tier 1／2 來源時，內容像近期事件新聞
+  （事件動詞＋具名機構或日期、無謠言用語與詐騙特徵）改判 UNVERIFIABLE，其餘信心上限 0.85（燈號不變；讀到護欄上線前存下的快取列也同樣套用）。每次判讀的 prompt 最前面另加
+  台北時區的「今天日期」前言（`ai_service._current_date_preamble`）。**太短輸入**（去標點後 <4 字或只有「這是真的嗎」之類，
+  `app/utils/input_check.py`）：處理器直接回固定 UNVERIFIABLE，不送 AI、不耗額度、不寫庫（Threads 機器人另有自己的 8 字規則，未合併）。
 - **紅黃綠燈號只有一個權威**：`app/utils/verdict.py` 的 `frame_of()`（8 列規則表寫在該檔開頭）。AI 的系統 prompt 也要求
   `sources` 只列已做出判定的來源、找不到就回 `[]`（FR-19，`ai_service.SYSTEM_PROMPT_V41`）。
 
@@ -817,7 +841,11 @@ GitHub Actions factcheck-sync（每天兩次）／weekly-eval（每週日）→ 
 - **上線護欄數值寫在 `render.yaml`**（後台手動改的值，下次 Blueprint 同步會被檔案蓋回去）：
   `DAILY_AI_CALL_CAP=300`、`RATE_LIMIT_PER_MINUTE=30`、`RATE_LIMIT_PER_HOUR=200`；用量看 `/health.daily_ai_calls`。
   AI 模型 `CGU_MODEL`／`CGU_FALLBACK_MODEL` 與每週評測的 `WEEKLY_EVAL_MAX_USD`／`WEEKLY_EVAL_RESERVE_USD` 也寫在 `render.yaml`。
-- **雲端刻意關閉**：`ENABLE_SCHEDULER=false`、`USE_WEB_SEARCH=false`。
+- **雲端刻意關閉**：`ENABLE_SCHEDULER=false`、`USE_WEB_SEARCH=false`、`EXPOSE_API_DOCS=false`（/docs、/redoc、/openapi.json 回 404）。
+- **安全設定（2026-11 安全審計）**：`TRUSTED_PROXY_HOPS`（限速取 X-Forwarded-For 從右邊數第 N 段；0 = 最左段，可偽造）、
+  `ADMIN_AUTH_FAIL_LIMIT`（管理 token 10 分鐘內同一用戶端 IP、同一代理段各最多錯 10 次，全站合計 100 次；獨立計數器，不會被公開端點的流量洗掉；某個代理段錯滿 10 次後，從那段來的請求連正確 token 也回 429、不比對，其他來源不受影響；全站桶滿了不擋正確 token）、`AI_SAFE_REQUIRES_FACTCHECK`（第 9 節 ④）。
+  分享網址只用 `PUBLIC_BASE_URL`，沒設時退用請求本身的網址、不採用 X-Forwarded-Host。前端安全標頭在 `code/frontend/vercel.json`
+  （CSP 以雜湊允許 index.html 的主題 script；改那段 script 要更新雜湊，`src/lib/vercelHeaders.test.js` 會擋）。
 - **Threads 機器人在雲端執行**（`THREADS_MODE=live`、每 30 秒檢查；狀態在 Supabase，見第 11 節）。Render 免費主機靠
   Supabase pg_cron 每 5 分鐘叫醒（`scripts/supabase_keepalive.py`），不再依賴 GitHub Actions keepalive 的時間。
 - 只有 `code/backend` 底下的變更會觸發 Render 自動部署（`rootDir`）。

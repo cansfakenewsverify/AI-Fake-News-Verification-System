@@ -16,7 +16,7 @@ import logging
 import re
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any, Tuple
 
 import requests
@@ -66,6 +66,18 @@ def _post_ai(url: str, headers: Dict[str, str], body: Dict[str, Any]) -> request
                 raise
             print("[AI] 判讀連線逾時，換新連線重試", flush=True)
     raise AssertionError("unreachable")
+
+
+def _current_date_preamble() -> str:
+    """每次呼叫動態產生（台北 UTC+8）：模型沒有網路搜尋、不知道今天日期，會把近期真新聞當成捏造（2026-12 巴菲特事件）。"""
+    today = datetime.now(timezone.utc) + timedelta(hours=8)
+    return (
+        f"【今天日期】今天是 {today.year}年{today.month}月{today.day}日（台北）。"
+        "你的訓練資料有截止日，今天之後或你不知道的事件，不能因為「我沒聽過」就判為假；"
+        "不要自己用出生年份算年齡當作造假證據；"
+        "名人逝世、事故、選舉結果、政策發布等「近期事件報導」，若寫法平實、具名機構或媒體出處、沒有其他不實跡象，"
+        "而你沒有查核來源可引用時，一律判 UNVERIFIABLE，不可判 MISINFO。\n\n"
+    )
 
 
 # V4.1 System Prompt（嚴格版本）
@@ -565,7 +577,7 @@ class AIService:
         if use_web_search is None:
             use_web_search = settings.USE_WEB_SEARCH
         prompt = self._build_prompt(content, url, context)
-        full_prompt = f"{SYSTEM_PROMPT_V41}\n\n---\n\n{prompt}"
+        full_prompt = f"{_current_date_preamble()}{SYSTEM_PROMPT_V41}\n\n---\n\n{prompt}"
         return self._run_analysis(full_prompt, image=None, use_web_search=use_web_search)
 
     def _build_prompt(self, content: str, url: Optional[str] = None, context: Optional[Dict[str, Any]] = None) -> str:
@@ -612,7 +624,7 @@ class AIService:
         )
         if url:
             instr += f"\n來源網址: {url}"
-        full_prompt = f"{SYSTEM_PROMPT_V41}\n\n{instr}"
+        full_prompt = f"{_current_date_preamble()}{SYSTEM_PROMPT_V41}\n\n{instr}"
         # 圖片分析不開 web_search（穩定優先）
         return self._run_analysis(full_prompt, image={"b64": b64, "mime": mime}, use_web_search=False)
 

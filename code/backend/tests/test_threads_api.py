@@ -60,7 +60,7 @@ _LOOPBACK = ("127.0.0.1", "::1", "localhost")
 
 STATUS_KEYS = {
     # spec §5.3 全部欄位
-    "enabled", "mode", "configured", "poll_minutes", "replied_count", "last_poll_at",
+    "enabled", "mode", "configured", "poll_minutes", "poll_seconds", "replied_count", "last_poll_at",
     "last_poll_stats", "last_error", "backoff_until", "token_expires_at", "token_days_left",
     "authorized_at", "auth_days_left", "reply_quota", "daily_replies", "daily_cap", "dev_mode_notice",
     # T-10 另加（S-11 sim 路徑提示）
@@ -218,7 +218,7 @@ def test_status_sim_full_schema(env, client):
     body = resp.json()
     assert set(body) == STATUS_KEYS
     assert body["mode"] == "sim" and body["enabled"] is True and body["configured"] is True
-    assert body["poll_minutes"] == 5 and body["daily_cap"] == 50
+    assert body["poll_minutes"] == 5 and body["poll_seconds"] == 300 and body["daily_cap"] == 50
     assert body["replied_count"] == 0 and body["daily_replies"] == 0
     for key in ("last_poll_at", "last_poll_stats", "last_error", "backoff_until", "reply_quota",
                 "token_expires_at", "token_days_left", "authorized_at", "auth_days_left"):

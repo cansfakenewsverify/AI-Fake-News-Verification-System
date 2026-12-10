@@ -8,7 +8,7 @@ build_share(result, result_id) -> {"text", "url"} | None
   （或找不到 Tier 1／2 網域）時，紅燈文案去掉「。查核來源：{source_domain}」尾段（FR-16）。
 - ai_unavailable / grey → None（spec §5.3：share=null）。
 - url = {PUBLIC_BASE_URL}/r/{id}；PUBLIC_BASE_URL 為空時退用請求的 base URL
-  （result.py 傳入，會參考 X-Forwarded-Proto/Host）；仍無絕對網址 → None。
+  （result.py 傳入；不採用用戶端可任意填的 X-Forwarded-Host，安全審計 V-06）；仍無絕對網址 → None。
   啟動時 main.py 呼叫 warn_if_public_base_url_missing() 記 warning。
 """
 import logging
@@ -32,6 +32,9 @@ SOURCE_TAIL = "。查核來源：{source_domain}"
 SHARE_TEMPLATES: Dict[str, str] = {
     "share_text_red_scam": LIGHT_RED + " AI 判定這則訊息是詐騙：{summary}" + SOURCE_TAIL,
     "share_text_red_misinfo": LIGHT_RED + " AI 判定這則訊息是假訊息：{summary}" + SOURCE_TAIL,
+    # 查核機構已判定（label_source=rule／verification_status=rule）：不寫成「AI 判定」
+    "share_text_red_scam_rule": LIGHT_RED + " 查核機構已判定這則訊息是詐騙：{summary}" + SOURCE_TAIL,
+    "share_text_red_misinfo_rule": LIGHT_RED + " 查核機構已判定這則訊息是假訊息：{summary}" + SOURCE_TAIL,
     "share_text_yellow": LIGHT_YELLOW + " 這則訊息 AI 尚無法確認：{summary}。轉傳前請先查證",
     "share_text_green": LIGHT_GREEN + " AI 查證這則訊息沒有發現異常：{summary}",
     "share_text_yellow_unverified": LIGHT_YELLOW + " 這則訊息尚無查核機構證實：{summary}。轉傳前請先查證",
@@ -47,10 +50,11 @@ def share_key(result: Dict[str, Any]) -> Optional[str]:
     frame_type = result.get("frame_type")
     frame_label = result.get("frame_label")
     if frame_type == "red":
+        suffix = "_rule" if (result.get("label_source") == "rule" or result.get("verification_status") == "rule") else ""
         if frame_label == LABEL_SCAM:
-            return "share_text_red_scam"
+            return "share_text_red_scam" + suffix
         # 「假訊息」與「風險訊息」（其他風險類型；7.7 未另訂文案）共用假訊息文案
-        return "share_text_red_misinfo"
+        return "share_text_red_misinfo" + suffix
     if frame_type == "yellow":
         if frame_label == LABEL_NO_VERIFIED_SOURCE:
             return "share_text_yellow_unverified"

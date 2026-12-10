@@ -19,21 +19,29 @@ SSRF 防護：所有「由使用者或 AI 決定的網址」對外請求都必�
   逾時而被放棄的背景執行緒是 daemon，會在自身 socket 逾時後結束，屆時產生的回應會被關閉；
   它只佔一條執行緒，不會讓呼叫端超過總時限。
 
-已知限制：check_url 與 requests 各自解析 DNS，理論上存在 DNS rebinding 的 TOCTOU 空窗；
-demo 規模接受此風險（每跳重檢已擋掉轉址型 SSRF）。單獨呼叫 check_url（例如 analyze API
-的預檢）時 DNS 最多等 DNS_TIMEOUT 秒，逾時 raise FetchTimeout。
+網址解析（安全審計 V-01，2026-11）：urllib.parse 與 requests 底層的 urllib3 對反斜線等字元的解讀不同，
+`http://127.0.0.1:10000\\@example.com/` 會讓 urlparse 看到 example.com、urllib3 卻連到 127.0.0.1:10000。
+所以 _parse_strict 拒絕反斜線、空白、控制字元與帳密（user@），用 requests 的正規化結果再以兩個解析器
+各解析一次，主機或 port 不一致就拒絕；之後實際送出的是正規化後的那個字串。
+
+DNS rebinding（V-03）：safe_get 連線時直接連到 check_url_target 檢查過的 IP（_pinned_request），
+不讓 requests 再解析一次 DNS；Host 標頭、HTTPS 的 SNI 與憑證檢查仍用原本的主機名稱。
+單獨呼叫 check_url（例如 analyze API 的預檢）時 DNS 最多等 DNS_TIMEOUT 秒，逾時 raise FetchTimeout。
 """
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional, Tuple
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit, urlunsplit
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util import parse_url
 
 from app.config import settings
 
@@ -48,6 +56,8 @@ REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 DEFAULT_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 }
+# 反斜線、空白、控制字元一律拒絕：各解析器對它們的處理不一致，是 SSRF 繞過的主要來源（V-01）
+_FORBIDDEN_URL_CHARS = re.compile(r"[\\\s\x00-\x1f\x7f]")
 
 
 class SafeFetchError(Exception):
@@ -84,6 +94,17 @@ class TooManyRedirects(SafeFetchError):
     code = "http_error"
 
 
+@dataclass(frozen=True)
+class CheckedURL:
+    """check_url_target 通過後的結果：之後的請求只能用這裡的 url 與 ips，不能再用原始字串。"""
+
+    url: str                 # requests 正規化後、實際會送出的網址
+    scheme: str
+    host: str
+    port: int
+    ips: Tuple[str, ...]     # 已檢查過的位址（V-03：連線時固定用這些，不再解析 DNS）
+
+
 @dataclass
 class SafeResponse:
     status_code: int
@@ -108,12 +129,14 @@ def _remaining(deadline: float) -> float:
 
 
 def _close_quietly(resp: Any) -> None:
-    close = getattr(resp, "close", None)
-    if callable(close):
-        try:
-            close()
-        except Exception:
-            pass
+    # _pinned_request 建的 Session 掛在回應上，一起關
+    for obj in (resp, getattr(resp, "_owner_session", None)):
+        close = getattr(obj, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
 
 
 def _abort_response(resp: Any) -> None:
@@ -194,26 +217,67 @@ def _ip_is_forbidden(addr: str) -> bool:
     )
 
 
+def _parse_strict(url: str) -> Tuple[str, str, str, int]:
+    """
+    回傳 (正規化網址, scheme, host, port)。兩個解析器（urllib／urllib3）看法不一致、
+    含反斜線／空白／控制字元、帶帳密 → raise BlockedURL（V-01）。不做任何網路 IO。
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise BlockedURL("empty_url")
+    raw = url.strip()
+    if _FORBIDDEN_URL_CHARS.search(raw):
+        raise BlockedURL("invalid_characters")
+    try:
+        first_scheme = (urlparse(raw).scheme or "").lower()
+    except ValueError:
+        raise BlockedURL("invalid_url")
+    if first_scheme not in ALLOWED_SCHEMES:
+        raise BlockedURL("scheme_not_allowed")
+    try:
+        prepared = requests.Request("GET", raw).prepare().url   # 與真正送出時同一套正規化
+        a, b = parse_url(prepared), urlparse(prepared)           # urllib3 與 urllib 各解析一次
+    except Exception:
+        raise BlockedURL("invalid_url")
+    scheme = (b.scheme or "").lower()
+    if scheme not in ALLOWED_SCHEMES or (a.scheme or "").lower() != scheme:
+        raise BlockedURL("scheme_not_allowed")
+    if a.auth or b.username is not None or b.password is not None or "@" in (b.netloc or ""):
+        raise BlockedURL("userinfo_not_allowed")
+    host_a = (a.host or "").strip("[]").rstrip(".").lower()
+    host_b = (b.hostname or "").rstrip(".").lower()
+    if not host_a or not host_b:
+        raise BlockedURL("missing_host")
+    if host_a != host_b:
+        raise BlockedURL("ambiguous_host")
+    try:
+        port_b = b.port
+    except ValueError:
+        raise BlockedURL("invalid_port")
+    if a.port != port_b:
+        raise BlockedURL("ambiguous_port")
+    return prepared, scheme, host_a, port_b or (443 if scheme == "https" else 80)
+
+
+def is_strictly_valid(url: str) -> bool:
+    """網址格式是否通過 _parse_strict（不看 port、不解析 DNS）；給 API 的輸入檢查用。"""
+    try:
+        _parse_strict(url)
+    except BlockedURL:
+        return False
+    return True
+
+
 def check_url(url: str, dns_timeout: Optional[float] = None) -> None:
     """
     合法回 None；違反 SSRF 規則 raise BlockedURL；DNS 失敗 raise UnresolvableURL。
     DNS 解析最多等 min(dns_timeout, DNS_TIMEOUT) 秒，逾時 raise FetchTimeout。
     """
-    if not isinstance(url, str) or not url.strip():
-        raise BlockedURL("empty_url")
-    parsed = urlparse(url.strip())
-    scheme = (parsed.scheme or "").lower()
-    if scheme not in ALLOWED_SCHEMES:
-        raise BlockedURL("scheme_not_allowed")
-    host = (parsed.hostname or "").strip().rstrip(".").lower()
-    if not host:
-        raise BlockedURL("missing_host")
-    try:
-        port = parsed.port
-    except ValueError:
-        raise BlockedURL("invalid_port")
-    if port is None:
-        port = 443 if scheme == "https" else 80
+    check_url_target(url, dns_timeout=dns_timeout)
+
+
+def check_url_target(url: str, dns_timeout: Optional[float] = None) -> CheckedURL:
+    """同 check_url，但回傳 CheckedURL（正規化網址＋檢查過的 IP），safe_get 連線只用它。"""
+    prepared, scheme, host, port = _parse_strict(url)
     if port not in ALLOWED_PORTS:
         raise BlockedURL("port_not_allowed")
     if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
@@ -238,6 +302,85 @@ def check_url(url: str, dns_timeout: Optional[float] = None) -> None:
             forbidden = True
         if forbidden:
             raise BlockedURL("private_address")
+    # IPv4 優先：雲端主機（Render）不一定有 IPv6 出口；所有位址都已檢查過，連哪一個都安全
+    ordered = tuple(sorted(addrs, key=lambda a: (":" in a, a)))
+    return CheckedURL(prepared, scheme, host, port, ordered)
+
+
+class _PinnedHostAdapter(HTTPAdapter):
+    """HTTPS 連到固定 IP 時，SNI 與憑證檢查仍以原本的主機名稱為準（憑證對不上就失敗）。"""
+
+    def __init__(self, hostname: str, **kwargs):
+        self._hostname = hostname
+        super().__init__(**kwargs)
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs["server_hostname"] = self._hostname
+        kwargs["assert_hostname"] = self._hostname
+        super().init_poolmanager(*args, **kwargs)
+
+
+MAX_IPS_TRIED = 3
+
+
+def _pinned_request(method: str, target: CheckedURL, headers: Dict[str, str], timeout: Any) -> Any:
+    """
+    V-03：直接連到 check_url_target 檢查過的 IP，不讓 requests 再解析一次 DNS。
+    第一個位址連不上（ConnectionError，不含逾時）就改試下一個檢查過的位址，最多 MAX_IPS_TRIED 個。
+    """
+    last_error: Optional[BaseException] = None
+    for ip in target.ips[:MAX_IPS_TRIED]:
+        try:
+            return _pinned_request_to(method, target, ip, headers, timeout)
+        except (requests.exceptions.ConnectTimeout, requests.exceptions.SSLError):
+            raise       # 逾時會吃掉牆鐘、憑證錯誤換 IP 也一樣：都不改試
+        except requests.exceptions.ConnectionError as e:
+            last_error = e
+    raise last_error if last_error else SafeFetchError("dns_no_address")
+
+
+def _pinned_request_to(method: str, target: CheckedURL, ip: str, headers: Dict[str, str], timeout: Any) -> Any:
+    parts = urlsplit(target.url)
+    ip_host = f"[{ip}]" if ":" in ip else ip
+    netloc = ip_host if parts.port is None else f"{ip_host}:{target.port}"
+    pinned_url = urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
+    send_headers = dict(headers)
+    send_headers["Host"] = parts.netloc          # 已正規化（punycode、沒有帳密）
+    session = requests.Session()
+    session.trust_env = False                   # 不吃 HTTP(S)_PROXY 等環境變數
+    if parts.scheme == "https":                 # http 不需要 SNI；這兩個參數傳給 http 連線會報錯
+        session.mount("https://", _PinnedHostAdapter(target.host))
+    try:
+        resp = session.request(
+            method, pinned_url, headers=send_headers,
+            allow_redirects=False, stream=True, timeout=timeout,
+        )
+    except BaseException:
+        session.close()
+        raise
+    resp._owner_session = session               # _close_quietly 會一起關
+    return resp
+
+
+def _redirect_target(base: str, location: str) -> str:
+    """
+    轉址目標正規化（照 requests 自己跟隨轉址時的做法）：
+    1. requests 把 Location 標頭當 latin-1 解碼；伺服器送的多半是 UTF-8 → 先還原（get_redirect_target 同規則），
+       否則中文路徑會被編碼兩次、默默抓錯網址。
+    2. 相對網址對 base 展開，再交給 requests 的 prepare：路徑裡的空白、中文百分比編碼，中文網域轉 punycode。
+    結果仍會由下一跳的 check_url_target／_parse_strict 完整檢查（反斜線、帳密、私網位址照樣擋）。
+    prepare 失敗 → BlockedURL。
+    """
+    loc = location.strip()
+    try:
+        loc = loc.encode("latin1").decode("utf8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    joined = urljoin(base, loc)
+    try:
+        return requests.Request("GET", joined).prepare().url
+    except Exception:
+        raise BlockedURL("invalid_redirect")
 
 
 def safe_get(
@@ -267,16 +410,15 @@ def safe_get(
     current = url
 
     for hop in range(MAX_REDIRECTS + 1):
-        check_url(current, dns_timeout=_remaining(deadline))
+        target = check_url_target(current, dns_timeout=_remaining(deadline))
         remaining = _remaining(deadline)
         if remaining <= 0:
             raise FetchTimeout("total_timeout")
         req_timeout = (min(connect_limit, remaining), min(total, remaining))
 
-        def do_request(u=current, m=method, t=req_timeout):
-            return requests.request(
-                m, u, headers=hdrs, allow_redirects=False, stream=True, timeout=t,
-            )
+        def do_request(t=target, m=method, to=req_timeout):
+            # 送出的是檢查過的正規化網址、連到檢查過的 IP（V-01、V-03）
+            return _pinned_request(m, t, hdrs, to)
 
         try:
             # 連線 + 讀回應標頭也受牆鐘限制（逐位元組回標頭的伺服器拖不過 deadline）
@@ -287,6 +429,9 @@ def safe_get(
             raise FetchTimeout(f"timeout: {e}")
         except requests.exceptions.RequestException as e:
             raise SafeFetchError(f"request_failed: {e}")
+        except UnicodeError as e:
+            # 轉址 Location 不是合法 UTF-8（例如 /caf\xe9）：requests 在回應階段就 decode 失敗
+            raise SafeFetchError(f"invalid_redirect: {e}")
 
         # 看門狗：到 deadline 強制中斷 socket，讓阻塞中的 read 立刻返回
         aborted = threading.Event()
@@ -303,7 +448,7 @@ def safe_get(
             if resp.status_code in REDIRECT_STATUSES and location:
                 if hop >= MAX_REDIRECTS:
                     raise TooManyRedirects("too_many_redirects")
-                current = urljoin(current, location)
+                current = _redirect_target(target.url, location)
                 if resp.status_code == 303 and method != "HEAD":
                     method = "GET"
                 continue
@@ -326,7 +471,7 @@ def safe_get(
                     raise FetchTimeout("total_timeout")
             return SafeResponse(
                 status_code=resp.status_code,
-                url=current,
+                url=target.url,
                 content=bytes(body),
                 headers=dict(resp.headers or {}),
                 encoding=getattr(resp, "encoding", None),

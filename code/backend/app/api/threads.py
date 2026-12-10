@@ -26,13 +26,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.services import threads_state
 from app.services.threads_service import get_threads_client
-from app.utils.admin_auth import require_admin
+from app.utils.admin_auth import check_admin_token
 from app.workers.threads_bot import PollInProgress, poll_in_progress, run_threads_poll
 
 router = APIRouter(prefix="/api/threads", tags=["threads"])
@@ -54,11 +54,11 @@ REPLIES_LIMIT_DEFAULT = 10
 REPLIES_LIMIT_MAX = 50
 
 
-def poll_allowed(x_admin_token: Optional[str] = Header(default=None)) -> bool:
-    """False = THREADS_MODE=off（直接回 threads_disabled）；否則驗 X-Admin-Token，失敗丟 401／403。"""
+def poll_allowed(request: Request, x_admin_token: Optional[str] = Header(default=None)) -> bool:
+    """False = THREADS_MODE=off（直接回 threads_disabled）；否則驗 X-Admin-Token，失敗丟 401／403／429。"""
     if settings.threads_mode_effective == "off":
         return False
-    require_admin(x_admin_token)
+    check_admin_token(x_admin_token, request)
     return True
 
 
@@ -114,11 +114,14 @@ def build_status() -> Dict[str, Any]:
     daily = state.get("daily") if isinstance(state.get("daily"), dict) else {}
     last_stats = state.get("last_stats")
     invalid_reason = getattr(client, "invalid_reason", None) or None
+    poll_seconds = int(settings.THREADS_POLL_SECONDS or 0) or int(settings.THREADS_POLL_MINUTES) * 60
     return {
         "enabled": mode in ("live", "sim"),
         "mode": mode,
         "configured": bool(client is not None and client.available),
-        "poll_minutes": int(settings.THREADS_POLL_MINUTES),
+        # 與 main.py 排程同一規則：THREADS_POLL_SECONDS > 0 時以秒為準（雲端是 30 秒）
+        "poll_seconds": poll_seconds,
+        "poll_minutes": poll_seconds // 60 if poll_seconds % 60 == 0 else round(poll_seconds / 60, 2),
         "replied_count": len(state.get("replied_ids") or []),
         "last_poll_at": state.get("last_poll_at"),
         "last_poll_stats": last_stats if isinstance(last_stats, dict) else None,

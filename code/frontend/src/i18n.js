@@ -11,7 +11,7 @@ const IS_DEV = import.meta.env ? Boolean(import.meta.env.DEV) : true;
 
 export const STRINGS = {
   // ---- 首頁 / 輸入 ----
-  home_tagline: "貼上訊息，10 秒知道真假",
+  home_tagline: "貼上訊息，約半分鐘知道真假",
   home_sub: "AI 判定詐騙／假訊息、尚待確認或查無異常，並附上查核來源。",
   tab_text: "文字",
   tab_url: "網址",

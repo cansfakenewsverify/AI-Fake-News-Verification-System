@@ -20,6 +20,7 @@ from app.services.ai_budget import ai_budget
 from app.services.store_factory import get_task_store
 from app.utils import safe_url
 from app.utils.body_limit import IMAGE_MAX_BYTES, payload_too_large_body
+from app.utils.input_check import is_meaningless_input
 from app.utils.labels import CATEGORY_LABEL_UNKNOWN, category_label
 from app.utils.rate_limit import rate_limited_response
 
@@ -76,9 +77,12 @@ def is_valid_http_url(content: str) -> bool:
     if not text.lower().startswith(("http://", "https://")):
         return False
     try:
-        return bool(urlparse(text).hostname)
+        if not urlparse(text).hostname:
+            return False
     except ValueError:
         return False
+    # 反斜線、帳密、兩個解析器看法不一致的網址一律當格式錯誤（安全審計 V-01）
+    return safe_url.is_strictly_valid(text)
 
 
 async def blocked_url_response(url: str) -> JSONResponse | None:
@@ -101,6 +105,8 @@ async def daily_cap_response(content: str, input_type: str) -> JSONResponse | No
     FR-14：今日 AI 次數已達 DAILY_AI_CALL_CAP 時，未命中快取的查證在「建立任務前」回
     429 daily_cap_reached（Retry-After 到隔日 00:00 +08:00）；快取命中照常放行。
     """
+    if input_type == "text" and is_meaningless_input(content):
+        return None  # 太短的輸入由處理器直接回固定結果，不耗額度
     if not ai_budget.enabled or not await asyncio.to_thread(ai_budget.cap_reached):
         return None
     from app.workers.pandas_task_processor import cache_would_hit
@@ -210,7 +216,7 @@ class AnalyzeTextRequest(BaseModel):
                 "string_too_short", "String should have at least 1 character",
                 {"min_length": 1},
             )
-        return value
+        return value.strip()
 
 
 class AnalyzeResponse(BaseModel):
@@ -380,7 +386,10 @@ async def analyze_sync(
     一次請求直接回傳最終結果，不需輪詢 task_id。
     內部直接 await 完整三層快取 + AI 流程。
     """
-    is_url = request.content.strip().lower().startswith(("http://", "https://"))
+    stripped = request.content.strip()
+    # 「網址＋空白＋說明文字」當成文字查證（FR-01 不爬），不回 422（安全審計 V-01 後網址不能含空白）
+    is_url = (stripped.lower().startswith(("http://", "https://"))
+              and not any(ch.isspace() for ch in stripped))
     content = request.content.strip() if is_url else request.content
     if is_url and not is_valid_http_url(content):
         return api_error(422, MSG_INVALID_URL, "invalid_url")

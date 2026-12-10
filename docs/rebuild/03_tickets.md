@@ -1433,7 +1433,7 @@ flowchart LR
 - 做什麼：
   1. `/url` 與 `/sync`（輸入為網址時）在建立任務前先呼叫 `safe_url.check_url`；被拒回 422 `{"code":"blocked_url"}`，全程不發出 HTTP 請求。
   2. 處理器在網址爬取失敗時（非 2xx、10 s 連線逾時、總逾時、>2 MB、內文 <50 字）：任務 `completed`，`risk_type="UNVERIFIABLE"`，由 `frame_of` 得到 yellow「無法查證」；`explanation`=「無法讀取此網頁內容（{原因}），請改貼文字內容再試」；不呼叫 AI、不寫知識庫；不再 raise 成 500。
-  3. `error_code=="unsupported_platform"`（影音、FB、IG）→ 同一條 UNVERIFIABLE 路徑，`explanation`=「目前不支援影片與 Facebook／Instagram 連結，請貼上文字內容」。
+  3. `error_code=="unsupported_platform"`（影音、FB、IG）→ 同一條 UNVERIFIABLE 路徑，`explanation`=「目前不支援影片（YouTube、TikTok 等）與 Facebook／Instagram 連結，請貼上文字內容」。
   4. 分級前先剔除 `sources[].url` 與輸入網址同網域（含子網域）的項目。
   5. 追加測試：`test_blocked_url_endpoint_422_no_request`、`test_crawl_failure_returns_unverifiable_no_ai`（mock AI 呼叫次數 0）、`test_unsupported_platform_unverifiable_copy`、`test_same_domain_source_removed`。
 - 驗收：
